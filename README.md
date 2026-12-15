@@ -1,13 +1,13 @@
 # TRX64U MultiCore Scanlines (EXPERIMENTAL)
 
 > [!WARNING]
-> **Known issue: some scanlines look wrong.** We are still checking the HDMI output across cores and video modes. Visual fixes are planned. If the effect looks wrong on your display, set **Scanlines** to **Off**.
+> **Work in progress.** The scanlines now follow the lines of the machine at any scale (second version, 2026-12-15). Not every core and video mode has been checked on a screen yet. If the effect looks wrong on your display, set **Scanlines** to **Off** and tell us.
 
 This fork of [TRX64U MultiCore](https://github.com/Jondalar/TRX64U-MultiCore) adds a CRT-style scanline effect to the HDMI output of the C64 Ultimate. You can save a different intensity for each supported FPGA core.
 
 ## Try it on your display
 
-Open **F5 &rarr; Video &rarr; Scanlines** in a supported core. Start with **Off** to see the original picture, then switch to **Soft** or **Medium** to compare the effect on the same scene. The Apple IIe keeps its own **Off / On** control.
+Open **F5 &rarr; Video &rarr; Scanlines** in a supported core. Start with **Off** to see the original picture, then switch to **Soft**, **Medium** or **Strong** to compare the effect on the same scene: the dark part of each line gets wider, the brightness stays. While scanlines are on, smoothing between lines is off. The Apple IIe keeps its own **Off / On** control.
 
 The fork also includes a SuperCPU fix for switching between PAL and NTSC at 1080p. We verified the switch on hardware. Visual checks of the scanline effect are still in progress.
 
