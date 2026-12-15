@@ -30,6 +30,14 @@ static bool g_poll_armed = false;
 static bool g_vic_scale = false;                     // T222: the core's picture is the VIC through the gateware's scaler, which has a scale register
 static bool g_avcol = false;                         // T259 D32: the gateware has the A/V colour system: the A/V colour item exists
 static constexpr char SCANLINES_KEY[] = "Scanlines";
+// T306: the Scanlines values Off, Soft, Medium, Strong: the dark part of a machine line in 1/256 of its height (37.5 %, 50 %, 62.5 %), all at half
+// brightness (32 / 64). The three differ in width, not in depth (decided on previews, 2026-12-15).
+static constexpr int SCAN_VALUES = 4;
+static const uint8_t k_scan_zone[SCAN_VALUES] = { 0, 96, 128, 160 };
+static constexpr int SCAN_DEPTH = 32;
+static bool g_scan = false;                          // the gateware has the scanline table
+static int g_scan_value = 0;                         // the Scanlines value in force
+static struct { bool on; int vact, y0, oh, h, lr, value; } g_scan_last = { false, 0, 0, 0, 0, 0, -1 };   // what the table was last written for
 static bool g_av = false;                            // T259 P5: the gateware has the A/V port register: the Analog item exists
 static int g_host_av = -1;                           // the host's A/V mode (boot.cfg video=, its F8 row Analogue out), read at picture_start; -1: not read yet
 static bool g_list_dirty = false;                    // the Picture list was rebuilt outside picture_service (the C128's System Mode): the next picture_service says so
@@ -132,6 +140,7 @@ const char *picture_extend(const CoreDesc *d, CoreDesc *out, Setting *store, con
     g_no_edid = env ? env->no_edid : false;
     g_edid_id = env ? env->edid_id : 0;
     g_gw = env ? env->gateware : false;
+    g_scan = env ? env->gateware && env->scanlines : false;   // T306: the gateware has the scanline table (picture_env_read)
     g_msys = (env && env->sys >= 0) ? env->sys : current_sys();
     bool scaled = g_gw && d->video.w != 0 && d->nsettings + 3 <= SETTINGS_MAX;             // the frame buffer goes through the scaler (G14); a core with its own picture has no layer to scale
     bool vic_scaled = g_gw && env && env->vic_scale && d->video.w == 0 && d->nsettings + 2 <= SETTINGS_MAX;   // T222: the VIC path's scale (0x4F01)
@@ -190,8 +199,8 @@ const char *picture_extend(const CoreDesc *d, CoreDesc *out, Setting *store, con
     }
     if (g_gw && env && env->scanlines && !native_scanlines && d->nsettings + extra < SETTINGS_MAX) {
         const BaseRow *scanrow = menu_base_row(SCANLINES_OP, SCANLINES_KEY);
-        if (!scanrow || scanrow->nvalues != 3) {
-            return "settings: the base UI TOML has no Scanlines row with three values";
+        if (!scanrow || scanrow->nvalues != SCAN_VALUES) {
+            return "settings: the base UI TOML has no Scanlines row with four values";
         }
         menu_base_setting(store[d->nsettings + extra++], *scanrow);
     }
@@ -741,13 +750,39 @@ static const ArgSpec avcol_args[] = { ARG_INT("value", 0, VID_AVCOL_COUNT - 1) }
 static const ArgSpec follow_args[] = { ARG_INT("value", 0, 1) };
 static const ArgSpec analog_args[] = { ARG_INT("value", 0, 3) };
 static const ArgSpec scale_args[] = { ARG_INT("value", 0, VID_SCALE_COUNT - 1) };
-static int op_scanlines(CoreCtx *, const OpArgs &a, OpOut &)
+// T306: the table follows the picture: written when the value changes and whenever the rows the picture takes on the output do (Scale, Picture, System Mode, a
+// core that changes its height, the layer going away for the menu's still). `force` writes it again for an unchanged geometry.
+void scanlines_apply(CoreCtx *c, int value, bool force)
 {
-    video_set_scanlines_gateware(a.i(0));
+    if (value >= 0) {
+        g_scan_value = value < SCAN_VALUES ? value : 0;
+    }
+    if (!g_gw || !g_scan) {
+        return;
+    }
+    int vact = 0, y0 = 0, oh = 0, h = 0, lr = 1;
+    const bool on = g_scan_value > 0 && c && c->video && c->video->scan_rows(&vact, &y0, &oh, &h, &lr);
+    if (!force && on == g_scan_last.on &&
+        (!on || (vact == g_scan_last.vact && y0 == g_scan_last.y0 && oh == g_scan_last.oh && h == g_scan_last.h && lr == g_scan_last.lr && g_scan_value == g_scan_last.value))) {
+        return;
+    }
+    g_scan_last.on = on; g_scan_last.vact = vact; g_scan_last.y0 = y0; g_scan_last.oh = oh; g_scan_last.h = h; g_scan_last.lr = lr; g_scan_last.value = g_scan_value;
+    if (!on) {
+        video_set_scanlines_gateware(0, 0);
+        return;
+    }
+    static uint8_t table[VID_SCAN_ROWS];
+    video_scan_table(table, vact, y0, oh, h, lr, k_scan_zone[g_scan_value], SCAN_DEPTH);
+    video_set_scanlines_gateware(table, vact);
+}
+
+static int op_scanlines(CoreCtx *c, const OpArgs &a, OpOut &)
+{
+    scanlines_apply(c, a.i(0), true);
     return 0;
 }
 
-static const ArgSpec scanlines_args[] = { ARG_INT("value", 0, 2) };
+static const ArgSpec scanlines_args[] = { ARG_INT("value", 0, SCAN_VALUES - 1) };
 static const ArgSpec smooth_args[] = { ARG_INT("value", 0, 1) };
 static const ArgSpec picture_args[] = { ARG_INT("value", 0, PIC_DEFAULT_ROWS + PIC_ROWS_MAX - 1) };
 
@@ -899,9 +934,7 @@ int picture_start(CoreCtx *c, int sys, int hdmi_now)
         smooth_apply(c, c->settings->value(midx));
     }
     int scanidx = index_of_op(c->desc, SCANLINES_OP, SCANLINES_KEY);
-    if (g_gw && video_gateware_scanlines()) {
-        video_set_scanlines_gateware(scanidx >= 0 && c->settings ? c->settings->value(scanidx) : 0);
-    }
+    scanlines_apply(c, scanidx >= 0 && c->settings ? c->settings->value(scanidx) : 0, true);   // the layout comes below: picture_service writes the table for it
     int aidx = analog_index(c->desc);
     if (aidx >= 0 && c->settings) {
         analog_apply(c, c->settings->value(aidx));                   // the A/V port: the host's value, or the core's own choice
@@ -939,6 +972,7 @@ int picture_service(CoreCtx *c)
     }
     uint32_t now = c->io->now_ms();
     g_cf_now = now;
+    scanlines_apply(c, -1, false);                 // T306: the scanline table follows the picture's rows
     if (g_list_dirty) {
         g_list_dirty = false;
         ev |= PS_LIST_CHANGED;

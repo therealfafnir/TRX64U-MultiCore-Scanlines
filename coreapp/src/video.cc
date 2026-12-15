@@ -419,6 +419,42 @@ bool Video::picture_rect(int *x, int *y, int *w, int *h) const
     return *w > 0 && *h > 0;
 }
 
+bool Video::scan_rows(int *vact, int *y0, int *oh, int *h, int *line_rows) const
+{
+    int fw = 0, fh = 0, ow = 0, ox = 0;
+    if (own_picture()) {                           // the VIC through the gateware's scaler: the window picture_rect lays out
+        if (vic_mode_ < 0 || !gw_ || mode_ < 0) {
+            return false;
+        }
+        int hdmi = mode_, sys = sys_;
+        vic_row(&hdmi, &sys);
+        const int fam = msys_ >= 0 ? msys_ : sys_;
+        *h = (fam == VID_SYS_NTSC60 || fam == VID_SYS_PAL60) ? 240 : 270;
+        video_layout_scaled(STILL_W, *h, hdmi, sys, vic_mode_, 0, 0, &ow, oh, &ox, y0);
+        video_active_size(hdmi, sys, &fw, &fh);
+        *line_rows = 1;
+    } else if (!ready_ || !on_ || hidden_ || !vw_ || !vh_ || !d_.w || !d_.h) {
+        return false;
+    } else {
+        if (gw_) {
+            *y0 = d_.y0 + (int32_t)((d_.h - vh_) / 2 * oh_ / d_.h);
+            *oh = (int)(vh_ * oh_ / d_.h);
+        } else {
+            const int sc = d_.scale ? d_.scale : 1;
+            *y0 = d_.y0 + (int32_t)((d_.h - vh_) / 2) * sc;
+            *oh = (int)vh_ * sc;
+        }
+        *h = (int)vh_;
+        video_active_size(gw_ && mode_ >= 0 ? mode_ : VID_HDMI_1080P, sys_, &fw, &fh);
+        *line_rows = d_.h > 320 ? 2 : 1;
+    }
+    if (fh <= 0) {
+        video_active_size(VID_HDMI_1080P, sys_, &fw, &fh);
+    }
+    *vact = fh;
+    return *oh > 0 && *h > 0;
+}
+
 static const uint16_t g_colodore[16] = {         // the C64 palette of the capture as RGB565 when no source says the person's (Colodore: 000000 FFFFFF 813338 75CEC8 8E3C97 56AC4D 2E2C9B EDF171 8E5029 553800 C46C71 4A4A4A 7B7B7B A9FF9F 706DEB B2B2B2)
     0x0000, 0xFFFF, 0x8187, 0x7679, 0x89F2, 0x5569, 0x2973, 0xEF8E,
     0x8A85, 0x51C0, 0xC36E, 0x4A49, 0x7BCF, 0xAFF3, 0x737D, 0xB596

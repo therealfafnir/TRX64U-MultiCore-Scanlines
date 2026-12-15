@@ -7,6 +7,8 @@
 // like: it writes the source (+OUT/src.hex) and, for each frame, the output pixels of the layer's rectangle (+OUT/f<frame>.hex, 24 bit
 // per line, row by row); model.py check works out the expected frame (nearest: exactly; smoothing: within one LSB) and compares. What it
 // does itself: every pixel outside the layer's rectangle is the picture below.
+// T306: the scanline table (mode_req.v) holds scan_g(row) for every active output row, written once before the first step; a step whose
+// eighth plan word is 1 runs with the table in use (0x4F0E), model.py check works out the darkened frame.
 `timescale 1ps/1ps
 module tb;
     parameter FMT2 = 0;
@@ -112,14 +114,31 @@ module tb;
     end
     wire [3:0] pix = px[3:0] ^ py[3:0];
 
+    // ---- T306: the scanline table and its registers (the overlay window's 0x4F0D..0x4F0F), on the bench's own bus
+    reg         m_we = 0; reg [14:0] m_addr = 0; reg [7:0] m_wdata = 0;
+    wire        scan_on; wire [5:0] scan_row;
+    mode_req mreq (.clk_sys(cpu_clk), .we(m_we), .addr(m_addr), .wdata(m_wdata), .rdata(), .rhit(),
+        .clk50(cpu_clk), .c64_type(1'b0), .fam_v60(1'b0), .vm_mode(), .vm_rst(), .clk_pix(pix_clk), .mode_pix(),
+        .gt_ready(1'b0), .pix_locked(1'b0), .running(1'b0), .mode_q(4'd0), .av_mode(), .av_col(), .av_std(),
+        .scan_on(scan_on), .t_ce(ce), .t_cx(h), .t_cy(vv), .yact0(YA[10:0]), .scan_row(scan_row));
+    function [5:0] scan_g(input integer r);
+        scan_g = (r * 11 + 5) % 64;
+    endfunction
+
     wire [23:0] o_rgb; wire o_de, o_hs, o_vs; wire [11:0] o_cx; wire [10:0] o_cy;
-    pix_layer #(.SMOOTH(SMOOTHP)) dut (.clk_sys(cpu_clk), .we(p6_we), .re(p6_re), .addr(s_addr[11:0]), .wdata(s_wdata),
+`ifdef PIXSCALE_NOVSM
+    // T306: a copy built without vertical smoothing (cores/c128, cores/pet: VSMOOTH = 0); model.py takes PIXSCALE_NOVSM=1 for it
+    pix_layer #(.SMOOTH(SMOOTHP), .VSMOOTH(0)) dut (
+`else
+    pix_layer #(.SMOOTH(SMOOTHP)) dut (
+`endif.clk_sys(cpu_clk), .we(p6_we), .re(p6_re), .addr(s_addr[11:0]), .wdata(s_wdata),
         .rdata(p6_rdata), .ev_vsync(ev_vsync), .ev_flip(ev_flip),
         .ui_clk(ui_clk), .ui_rst(ui_rst), .v_addr(v_addr), .v_cmd(v_cmd), .v_en(v_en), .v_rdy(v_rdy),
         .v_wdf_data(v_wdf_data), .v_wdf_mask(v_wdf_mask), .v_wdf_wren(v_wdf_wren),
         .v_rd_data(k_data), .v_rd_data_valid(v_valid), .v_urgent(v_urgent),
         .vclk(vclk), .pix(pix), .px(px), .py(py), .v60(1'b0),
         .clk(pix_clk), .ce(ce), .hact(HACT[11:0]), .vact(VACT[10:0]), .xact0(XA[11:0]), .yact0(YA[10:0]),
+        .scan_on(scan_on), .scan_row(scan_row),
         .rgb_in(bg(h, vv)), .de_in(h >= XA && vv >= YA), .hs_in(1'b0), .vs_in(1'b0),
         .cx_in(h), .cy_in(vv),
         .rgb(o_rgb), .de(o_de), .hs(o_hs), .vs(o_vs), .cx(o_cx), .cy(o_cy));
@@ -201,6 +220,9 @@ module tb;
     task wr32(input [16:0] a, input [31:0] d);
         begin wr8(a, d[7:0]); wr8(a + 1, d[15:8]); wr8(a + 2, d[23:16]); wr8(a + 3, d[31:24]); end
     endtask
+    task mw(input [14:0] a, input [7:0] d);
+        begin @(negedge cpu_clk); m_addr = a; m_wdata = d; m_we = 1; @(negedge cpu_clk); m_we = 0; end
+    endtask
     task at_line(input integer f, input integer line);
         begin while (!(frame == f && o_cy == line)) @(negedge pix_clk); end
     endtask
@@ -223,6 +245,8 @@ module tb;
         $fclose(fdd);
         while (!calib) @(posedge ui_clk);
         load = 1;
+        mw(15'h4F0F, 8'd0);
+        for (i = 0; i < VACT; i = i + 1) mw(15'h4F0D, {2'b00, scan_g(i)});
         for (i = 0; i < ns; i = i + 1) begin
             // step i is written in frame i + 1 and shown in frame i + 2 (frame 1 runs with the layer off)
             at_line(i + 1, VACT/2 + YA);
@@ -237,6 +261,7 @@ module tb;
             wr32(P6 + 12'h09C, plan[j + 4]);
             wr32(P6 + 12'h0A0, plan[j + 6] ? {15'd1, KEY} : 32'd0);
             wr32(P6 + 12'h080, 32'h01 | F | (plan[j + 5] << 6));
+            mw(15'h4F0E, {7'd0, plan[j + 7][0]});
             nx_ow = plan[j]; nx_oh = plan[j + 1]; nx_x0 = plan[j + 2]; nx_y0 = plan[j + 3]; nx_en = 1;
         end
         at_line(ns + 2, 3);

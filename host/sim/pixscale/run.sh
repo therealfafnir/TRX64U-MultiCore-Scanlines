@@ -5,6 +5,8 @@
 #   2. SMOOTH = 1 (the host's default), format 1, all six: nearest steps exactly, smoothed steps within one LSB, no late line, no pixel
 #      wrong outside the layer; format 2 (576p, both sources, Fit nearest and smoothed);
 #   3. SMOOTH = 0: the nearest steps in 576p, format 1 (all four sizes) and format 2 (Fit);
+#   4. T306, the scanline table in use (kind scan): 1080p with a 384 x 288 source (Fit = 3.75x) and 576p with 320 x 256; after each, the
+#      control scanctl checks the same frames against the table moved by one row and must fail.
 # More modes (EXTRA=1: 480p gear 5, 800x600 gear 3, 1024x768 gear 2, 1280x1024 gear 1, 320 x 256, all steps) cost the same again.
 # The runs are independent and go in parallel (JOBS, default 12; each one is one niced vvp of about 2 minutes a frame on a free machine,
 # 10 frames for a full plan). Limits for a quick look: MODES, SRCS (WxH), NOF2, NOSM0 in the environment.
@@ -23,6 +25,7 @@ for mode in ${MODES:-576 720 1080 ${EXTRA:+480 600 768 1024}}; do
 done
 [ -n "$NOF2" ] || for src in 320x256 704x200; do add "sm_576_${src}_f2 $dut 576 ${src%x*} ${src#*x} 2 1 ctl"; done
 [ -n "$NOSM0" ] || { add "nn_576_320x256 $dut 576 320 256 1 0 nn"; add "nn_576_320x256_f2 $dut 576 320 256 2 0 ctlnn"; }
+[ -n "$NOSCAN" ] || { add "scan_1080_384x288 $dut 1080 384 288 1 1 scan"; add "scan_576_320x256 $dut 576 320 256 1 1 scan"; }
 # one vvp per line of the list
 xargs -P "${JOBS:-12}" -L 1 sh -c 'sh "$0" "'"$out"'" "$@"' "$here/job.sh" < "$list"
 bad=0

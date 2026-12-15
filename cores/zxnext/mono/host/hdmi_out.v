@@ -123,9 +123,14 @@ module hdmi_out #(
     wire [7:0]  mr_rdata;
     wire        mr_rhit;
     wire [1:0]  av_col;                     // T259 D32: the A/V colour system (0x4F0A b6:5)
-    wire [2:0] scan_cfg;
-    mode_req mreq (
-        .scan_cfg(scan_cfg),
+    // T306: the scanline table (mode_req.v): in use (cpu_clk), the value of the output line (pix_clk); the timing's counters reach it
+    // through sl_* because they are declared further down
+    wire        scan_on, sl_ce;
+    wire [5:0]  scan_row;
+    wire [11:0] sl_cx;
+    wire [10:0] sl_cy, sl_y0;
+    mode_req #(.SCAN_BLOCK(1)) mreq (
+        .scan_on(scan_on), .t_ce(sl_ce), .t_cx(sl_cx), .t_cy(sl_cy), .yact0(sl_y0), .scan_row(scan_row),
         .clk_sys(cpu_clk), .we(ovl_we), .addr(ovl_addr), .wdata(ovl_wdata), .rdata(mr_rdata), .rhit(mr_rhit),
         .clk50(clk50), .c64_type(c64_type), .fam_v60(fam_v60), .vm_mode(vm_mode), .vm_rst(vm_rst),
         .clk_pix(pix_clk), .mode_pix(mode_pix), .gt_ready(gt_ready), .pix_locked(pix_locked), .running(running), .mode_q(m_mode),
@@ -171,7 +176,7 @@ module hdmi_out #(
         .clk(pix_clk), .rst(pix_rst),
         .pal_clk(cpu_clk), .pal_we(pal_we), .pal_addr(pal_addr), .pal_wdata(pal_wdata),
         .rgb(v_rgb), .de(v_de), .hs(v_hs), .vs(v_vs), .cx(v_cx), .cy(v_cy), .locked(sc_locked),
-        .blank(c64_halted), .x_text(x_text), .v60(v60), .scan(scanlines), .scan_cfg(scan_cfg), .relock(relock),
+        .blank(c64_halted), .x_text(x_text), .v60(v60), .scan(scanlines), .relock(relock),
         .en(vic_row), .t_de(t_de), .t_hs(t_hs), .t_vs(t_vs), .t_cx(t_cx), .t_cy(t_cy), .xact0(m_xact0), .yact0(m_yact0), .align(align)
     );
 `endif
@@ -213,6 +218,7 @@ module hdmi_out #(
     wire        p_de, p_hs, p_vs;
     wire [11:0] p_cx;
     wire [10:0] p_cy;
+    assign sl_ce = pce, sl_cx = t_cx, sl_cy = t_cy, sl_y0 = m_yact0;
     pix_layer #(.SMOOTH(SMOOTH)) pxl (
         .clk_sys(cpu_clk), .we(px_we), .re(px_re), .addr(px_addr), .wdata(px_wdata),
         .rdata(pxl_rdata), .ev_vsync(px_ev_vsync), .ev_flip(px_ev_flip),
@@ -225,7 +231,7 @@ module hdmi_out #(
         .a_done_tgl(a_done_tgl), .a_we_a(a_we_a), .a_we_b(a_we_b), .a_wa(a_wa), .a_wd(a_wd),
         .vclk(sys_clk), .pix(pix_color), .px(pix_x), .py(pix_y), .v60(v60),
         .clk(pix_clk), .ce(pce), .hact(m_hact), .vact(m_vact), .xact0(m_xact0), .yact0(m_yact0),
-        .scan_cfg(scan_cfg[1:0]), .rgb_in(o_rgb), .de_in(o_de), .hs_in(o_hs), .vs_in(o_vs), .cx_in(o_cx), .cy_in(o_cy),
+        .scan_on(scan_on), .scan_row(scan_row), .rgb_in(o_rgb), .de_in(o_de), .hs_in(o_hs), .vs_in(o_vs), .cx_in(o_cx), .cy_in(o_cy),
         .rgb(p_rgb), .de(p_de), .hs(p_hs), .vs(p_vs), .cx(p_cx), .cy(p_cy)
     );
 

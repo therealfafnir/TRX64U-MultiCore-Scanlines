@@ -28,12 +28,25 @@
 // A System Mode switch (fam_v60) moves the row to the other family; where the request's row does not exist there (800 x 600, hdmi 3,
 // has no 50 Hz row) the family's first row, 576p, is taken, as the application maps it (U16 D5), so the synthesizer and the timing
 // never get a row that is not in the table (MultiCore's mode_req.v has only the two 1080p rows locked and needs no such fallback).
+//   write 0x4F0F  T306: rewinds the scanline table's write pointer to output row 0 (any value)
+//   write 0x4F0D  T306: b5:0 = the value g of the row at the pointer (0 unchanged .. 63 nearly black: the picture of that active output row is
+//                 multiplied by (64 - g) / 64), then the pointer steps on. Rows 0..1087 of the active area; the application writes all rows of the
+//                 mode. A write takes effect at once (the row's value is read once per line, in its first pixels).
+//   write/read 0x4F0E  T306: b0 = the table is in use (reset 0). Reads 0xB8 | b0: 0xB8 says "this gateware has the table" (the first version of T306
+//                 read 0xB0 | strength and had no table).
 // An accepted request (and any change of the effective row, e.g. the family bit of a System Mode switch) holds vm_rst for 8 clk50
 // clocks: cdce_mode starts its two writes again, the transmitters follow (top.v gt_rst), the pixel clock moves, mmcm_pix relocks and
 // hdmi_timing takes mode_pix while its reset is high. The connections to the overlay window are the write decode here and the read mux
 // (rhit / rdata over overlay.v's rdata, one clk_sys after addr like overlay.v).
-module mode_req (
-    output reg  [2:0]  scan_cfg = 3'd0, // T306: override and intensity, clk_sys
+module mode_req #(
+    parameter SCAN_BLOCK = 1             // T306: the scanline table in block RAM (half a tile); 0: distributed RAM, for a build with no tile free
+) (
+    output reg         scan_on = 1'b0,     // T306: the scanline table is in use (clk_sys)
+    input  wire        t_ce,                // T306: hdmi_timing's pixel enable and counters (clk_pix), and the first active line
+    input  wire [11:0] t_cx,
+    input  wire [10:0] t_cy,
+    input  wire [10:0] yact0,
+    output wire [5:0]  scan_row,            // T306: clk_pix: the table's value of the output line on t_cy, from t_cx = 3 on (0 above the active area)
     input  wire        clk_sys,
     input  wire        we,
     input  wire [14:0] addr,
@@ -75,7 +88,21 @@ module mode_req (
     assign av_menu = av_reg[4];
     assign av_mode = av_reg[1:0];
 
-    always @(posedge clk_sys) if (we && addr == 15'h4F0E) scan_cfg <= {1'b1, wdata[1:0]};
+    // T306: the scanline table. One write port (the pointer), one read port (the line), as pal_ram.v's clocks: asynchronous groups.
+    // The write reaches the table one clock later, from registers: the bus decode then ends in flip-flops and not in the RAM's enable
+    // (c64scpu, 2026-12-15: the application's address register to the block RAM's ENARDEN, 11 levels, +0.024 ns).
+    reg  [10:0] scan_wa = 11'd0, scan_wa_q = 11'd0;
+    reg         scan_we_q = 1'b0;
+    reg  [5:0]  scan_wd_q = 6'd0;
+    wire        scan_we = we && addr == 15'h4F0D;
+    always @(posedge clk_sys) begin
+        scan_we_q <= scan_we; scan_wa_q <= scan_wa; scan_wd_q <= wdata[5:0];
+        if (we && addr == 15'h4F0F) scan_wa <= 11'd0;
+        else if (scan_we && scan_wa != 11'd2047) scan_wa <= scan_wa + 11'd1;
+        if (we && addr == 15'h4F0E) scan_on <= wdata[0];
+    end
+    scan_lut #(.BLOCK(SCAN_BLOCK)) slut (.clk_w(clk_sys), .we(scan_we_q), .wa(scan_wa_q), .wd(scan_wd_q),
+                                         .clk(clk_pix), .ce(t_ce), .cx(t_cx), .cy(t_cy), .yact0(yact0), .row(scan_row));
 
     // ---- clk50: take, check, hold
     (* ASYNC_REG = "TRUE" *) reg [2:0] tgl_s = 3'b000;
@@ -131,7 +158,8 @@ module mode_req (
         ref_a <= refused; ref_b <= ref_a;
         sq_a <= scale_pix; sq_b <= sq_a;
         sm_a <= smooth_pix; sm_b <= sm_a;
-        rhit <= (addr[14:4] == 11'h4F0 && addr[3:0] >= 4'd4 && addr[3:0] <= 4'd11) || addr == 15'h4F0E;
+        rhit <= addr[14:4] == 11'h4F0 && addr[3:0] >= 4'd4 && addr[3:0] <= 4'd11;
+        if (addr == 15'h4F0E) rhit <= 1'b1;        // T306
         case (addr[3:0])
         4'd4: rdata <= 8'h48;
         4'd5: rdata <= 8'd3;
@@ -140,8 +168,52 @@ module mode_req (
         4'd8: rdata <= wr_cnt;
         4'd10: rdata <= {6'd0, sq_b};
         4'd11: rdata <= {7'd0, sm_b};
-        4'd14: rdata <= {5'b10110, scan_cfg}; // T306: capability signature and readback
+        4'd14: rdata <= {7'b1011100, scan_on};  // T306: 0xB8 = the table is there, b0 = in use
         default: rdata <= ack_b;
         endcase
+    end
+endmodule
+
+// T306: the scanline table: one 6-bit value per active output row, written by the application (clk_w), read once per output line in the
+// pixel clock. The row's address is taken at cx = 0 (cy - yact0), the value read at cx = 1 and held from cx = 2 on: `row` is stable long before
+// the consumers take it (pix_layer.v at its cx 24, the SuperCPU's vic_scaler.v at cx 16). Above the active area it is 0. The two clocks are
+// asynchronous groups: a write while its row is read can show a torn value on that one line.
+// ROWS = 1088 covers every mode (1080 lines at most). BLOCK = 1: half a block RAM tile; 0: distributed RAM (about 1088 x 6 bits of LUT RAM).
+module scan_lut #(
+    parameter BLOCK = 1
+) (
+    input  wire        clk_w,
+    input  wire        we,
+    input  wire [10:0] wa,
+    input  wire [5:0]  wd,
+    input  wire        clk,
+    input  wire        ce,
+    input  wire [11:0] cx,
+    input  wire [10:0] cy,
+    input  wire [10:0] yact0,
+    output reg  [5:0]  row = 6'd0
+);
+    localparam ROWS = 1088;
+    reg [10:0] ra = 11'd0;
+    reg        act = 1'b0;
+    reg [5:0]  q = 6'd0;
+    integer    i;
+    generate if (BLOCK) begin : g_blk
+        (* ram_style = "block" *) reg [5:0] mem [0:ROWS-1];
+        initial for (i = 0; i < ROWS; i = i + 1) mem[i] = 6'd0;
+        always @(posedge clk_w) if (we && wa < ROWS) mem[wa] <= wd;
+        always @(posedge clk) if (ce && cx == 12'd1) q <= mem[ra];
+    end else begin : g_lut
+        (* ram_style = "distributed" *) reg [5:0] mem [0:ROWS-1];
+        initial for (i = 0; i < ROWS; i = i + 1) mem[i] = 6'd0;
+        always @(posedge clk_w) if (we && wa < ROWS) mem[wa] <= wd;
+        always @(posedge clk) if (ce && cx == 12'd1) q <= mem[ra];
+    end endgenerate
+    always @(posedge clk) if (ce) begin
+        if (cx == 12'd0) begin
+            ra  <= cy - yact0;
+            act <= cy >= yact0;
+        end
+        if (cx == 12'd2) row <= act ? q : 6'd0;
     end
 endmodule

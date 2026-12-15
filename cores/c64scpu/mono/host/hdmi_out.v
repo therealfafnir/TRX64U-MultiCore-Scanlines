@@ -124,9 +124,14 @@ module hdmi_out #(
     wire        vm_rst, running, fstart;
     wire [7:0]  mr_rdata;
     wire        mr_rhit;
-    wire [2:0] scan_cfg;
-    mode_req mreq (
-        .scan_cfg(scan_cfg),
+    // T306: the scanline table (mode_req.v): in use (cpu_clk), the value of the output line (pix_clk); the timing's counters reach it
+    // through sl_* because they are declared further down
+    wire        scan_on, sl_ce;
+    wire [5:0]  scan_row;
+    wire [11:0] sl_cx;
+    wire [10:0] sl_cy, sl_y0;
+    mode_req #(.SCAN_BLOCK(1)) mreq (
+        .scan_on(scan_on), .t_ce(sl_ce), .t_cx(sl_cx), .t_cy(sl_cy), .yact0(sl_y0), .scan_row(scan_row),
         .clk_sys(cpu_clk), .we(ovl_we), .addr(ovl_addr), .wdata(ovl_wdata), .rdata(mr_rdata), .rhit(mr_rhit),
         .clk50(clk50), .fam_v60(fam_v60), .vm_mode(vm_mode), .vm_rst(vm_rst),
         .clk_pix(pix_clk), .mode_pix(mode_pix), .fstart(fstart), .scale_pix(scale_pix), .smooth_pix(smooth_pix),
@@ -161,7 +166,7 @@ module hdmi_out #(
         .mode(m_mode), .scale(scale_pix), .smooth(smooth_pix), .t_de(t_de), .t_hs(t_hs), .t_vs(t_vs), .t_cx(t_cx), .t_cy(t_cy),
         .xact0(m_xact0), .yact0(m_yact0), .hact(m_hact), .vact(m_vact), .htot_m1(m_htot_m1), .geom(geom), .align(align),
         .rgb(s_rgb), .de(s_de), .hs(s_hs), .vs(s_vs), .cx(s_cx), .cy(s_cy), .locked(sc_locked),
-        .blank(c64_halted), .x_text(x_text), .scan(scanlines), .scan_cfg(scan_cfg)
+        .blank(c64_halted), .x_text(x_text), .scan(scanlines), .scan_on(scan_on), .scan_row(scan_row)
     );
 
     // ---- the app's menu (0x10140000) on top of the picture; the mode status is read over the overlay's data
@@ -195,6 +200,7 @@ module hdmi_out #(
     wire        p_de, p_hs, p_vs;
     wire [11:0] p_cx;
     wire [10:0] p_cy;
+    assign sl_ce = pce, sl_cx = t_cx, sl_cy = t_cy, sl_y0 = m_yact0;
     pix_layer #(.SMOOTH(SMOOTH)) pxl (
         .clk_sys(cpu_clk), .we(px_we), .re(px_re), .addr(px_addr), .wdata(px_wdata),
         .rdata(pxl_rdata), .ev_vsync(px_ev_vsync), .ev_flip(px_ev_flip),
@@ -207,7 +213,7 @@ module hdmi_out #(
         .a_done_tgl(a_done_tgl), .a_we_a(a_we_a), .a_we_b(a_we_b), .a_wa(a_wa), .a_wd(a_wd),
         .vclk(sys_clk), .pix(pix_color), .px(pix_x), .py(pix_y), .v60(v60),
         .clk(pix_clk), .ce(pce), .hact(m_hact), .vact(m_vact), .xact0(m_xact0), .yact0(m_yact0),
-        .scan_cfg(scan_cfg[1:0]), .rgb_in(o_rgb), .de_in(o_de), .hs_in(o_hs), .vs_in(o_vs), .cx_in(o_cx), .cy_in(o_cy),
+        .scan_on(1'b0), .scan_row(6'd0), .rgb_in(o_rgb), .de_in(o_de), .hs_in(o_hs), .vs_in(o_vs), .cx_in(o_cx), .cy_in(o_cy),
         .rgb(p_rgb), .de(p_de), .hs(p_hs), .vs(p_vs), .cx(p_cx), .cy(p_cy)
     );
 

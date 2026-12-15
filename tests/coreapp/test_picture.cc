@@ -725,6 +725,114 @@ static void set_system_same_family()
     CHECK_EQ(r.st->value(pi), 4);
 }
 
+// T306: this bench's gateware for the scanline table: the table the application wrote last (empty: off), and how often it wrote one
+static std::vector<uint8_t> g_scan_tab;
+static int g_scan_writes = 0;
+void video_set_scanlines_gateware(const uint8_t *table, int rows)
+{
+    if (!table || rows <= 0) {
+        g_scan_tab.clear();
+        return;
+    }
+    g_scan_tab.assign(table, table + rows);
+    g_scan_writes++;
+}
+
+static int scan_line_sum(const uint8_t *t, int y0, int oh, int h, int lr, int line)
+{
+    int sum = 0;
+    for (int y = 0; y < oh; y++) {
+        if ((int)((long)y * h / oh) / lr == line) sum += t[y0 + y];
+    }
+    return sum;
+}
+
+static void scanline_table()
+{
+    static uint8_t t[VID_SCAN_ROWS];
+    // 4x (a C64 window of 270 rows in 1080): the dark part is the lower half, 37.5 % and 62.5 % of a machine line
+    video_scan_table(t, 1080, 0, 1080, 270, 1, 128, 32);
+    for (int r = 0; r < 1080; r++) CHECK_EQ(t[r], (r % 4) >= 2 ? 32 : 0);
+    video_scan_table(t, 1080, 0, 1080, 270, 1, 96, 32);
+    CHECK(t[0] == 0 && t[1] == 0 && t[2] == 16 && t[3] == 32 && t[4] == 0);
+    video_scan_table(t, 1080, 0, 1080, 270, 1, 160, 32);
+    CHECK(t[0] == 0 && t[1] == 16 && t[2] == 32 && t[3] == 32 && t[4] == 0);
+    // 3.75x (288 rows at Fit): the rows share the dark part by their footprint, every machine line gets the same sum
+    video_scan_table(t, 1080, 0, 1080, 288, 1, 128, 32);
+    static const uint8_t first[16] = { 0, 4, 32, 24, 0, 12, 32, 16, 0, 20, 32, 8, 0, 28, 32, 0 };
+    for (int r = 0; r < 16; r++) CHECK_EQ(t[r], first[r]);
+    for (int n = 0; n < 288; n++) CHECK_EQ(scan_line_sum(t, 0, 1080, 288, 1, n), 60);
+    // 4.5x (240 rows, the 60 Hz family at Fit)
+    video_scan_table(t, 1080, 0, 1080, 240, 1, 128, 32);
+    for (int n = 0; n < 240; n++) CHECK_EQ(scan_line_sum(t, 0, 1080, 240, 1, n), 72);
+    // two buffer rows per machine line (the Amiga's 540 rows at 2x): four output rows a line, the lower two dark
+    video_scan_table(t, 1080, 0, 1080, 540, 2, 128, 32);
+    for (int r = 0; r < 1080; r++) CHECK_EQ(t[r], (r % 4) >= 2 ? 32 : 0);
+    // a picture that starts below the top and ends above the bottom (288 rows at Integer 3x from row 108): nothing outside it
+    video_scan_table(t, 1080, 108, 864, 288, 1, 128, 32);
+    CHECK(t[0] == 0 && t[107] == 0 && t[108] == 0 && t[109] == 16 && t[110] == 32 && t[111] == 0);
+    CHECK(t[970] == 16 && t[971] == 32 && t[972] == 0 && t[1079] == 0);
+    // a picture taller than the frame and one shown smaller than its source: no row beyond the frame, no value above 63
+    memset(t, 0xEE, sizeof(t));
+    video_scan_table(t, 576, -20, 700, 1080, 2, 256, 64);
+    for (int r = 0; r < 576; r++) CHECK(t[r] <= 63);
+    CHECK_EQ(t[576], 0xEE);
+    // nothing to show: all 0
+    video_scan_table(t, 1080, 0, 0, 270, 1, 128, 32);
+    for (int r = 0; r < 1080; r++) CHECK_EQ(t[r], 0);
+
+    // the application: the table is made for the rows the picture takes and follows them
+    PictureEnv env = { EDID_ROW_MASK, 0, true, VID_SYS_PAL50 };
+    env.scanlines = true;
+    Rig r(&testcore::desc, 0, "/usb0/cores/scantab.cfg", &env);
+    CHECK(!r.why);
+    r.vid->set_gateware(true);
+    r.vid->init();
+    r.vid->set_mode(VID_HDMI_1080P, VID_SYS_PAL50);
+    int vact = 0, y0 = 0, oh = 0, h = 0, lr = 0;
+    CHECK(!r.vid->scan_rows(&vact, &y0, &oh, &h, &lr));        // not on the layer yet
+    g_scan_tab.clear();
+    scanlines_apply(&r.c, 2, true);
+    CHECK(g_scan_tab.empty());
+    r.vid->show();
+    CHECK(r.vid->scan_rows(&vact, &y0, &oh, &h, &lr));
+    CHECK(vact == 1080 && h == 200 && lr == 1 && oh == 1000);  // 320 x 200 at Integer: 5x
+    int w0 = g_scan_writes;
+    scanlines_apply(&r.c, -1, false);                          // the picture came: written without being asked again
+    CHECK_EQ(g_scan_writes, w0 + 1);
+    CHECK_EQ((int)g_scan_tab.size(), 1080);
+    static uint8_t want[VID_SCAN_ROWS];
+    video_scan_table(want, vact, y0, oh, h, lr, 128, 32);
+    CHECK(memcmp(want, g_scan_tab.data(), 1080) == 0);
+    CHECK(g_scan_tab[y0 + 2] == 16 && g_scan_tab[y0 + 3] == 32 && g_scan_tab[y0 + 4] == 32 && g_scan_tab[y0 + 5] == 0);   // 5 rows a line, the lower 2.5 dark
+    scanlines_apply(&r.c, -1, false);                          // nothing changed: not written again
+    CHECK_EQ(g_scan_writes, w0 + 1);
+    r.vid->set_scale_mode(VID_SCALE_FIT);                      // 5.4x: other rows, another table
+    scanlines_apply(&r.c, -1, false);
+    CHECK_EQ(g_scan_writes, w0 + 2);
+    CHECK(r.vid->scan_rows(&vact, &y0, &oh, &h, &lr) && oh == 1080);
+    video_scan_table(want, vact, y0, oh, h, lr, 128, 32);
+    CHECK(memcmp(want, g_scan_tab.data(), 1080) == 0);
+    scanlines_apply(&r.c, 3, true);                            // Strong: the wider dark part
+    video_scan_table(want, vact, y0, oh, h, lr, 160, 32);
+    CHECK(memcmp(want, g_scan_tab.data(), 1080) == 0);
+    r.vid->hide();                                             // the menu has the layer: its picture gets no scanlines
+    scanlines_apply(&r.c, -1, false);
+    CHECK(g_scan_tab.empty());
+    r.vid->show();
+    scanlines_apply(&r.c, -1, false);
+    CHECK_EQ((int)g_scan_tab.size(), 1080);
+    scanlines_apply(&r.c, 0, true);                            // Off
+    CHECK(g_scan_tab.empty());
+    // a gateware without the table: nothing is written
+    PictureEnv old = { EDID_ROW_MASK, 0, true, VID_SYS_PAL50 };
+    Rig o(&testcore::desc, 0, "/usb0/cores/scanold.cfg", &old);
+    o.vid->set_gateware(true); o.vid->init(); o.vid->set_mode(VID_HDMI_1080P, VID_SYS_PAL50); o.vid->show();
+    w0 = g_scan_writes;
+    scanlines_apply(&o.c, 2, true);
+    CHECK(g_scan_writes == w0 && g_scan_tab.empty());
+}
+
 static int scanline_setting(const CoreDesc &d, const char *op)
 {
     for (int i = 0; i < d.nsettings; i++) {
@@ -745,7 +853,8 @@ static void scanline_settings()
     int i = scanline_setting(supported.ext, SCANLINES_OP);
     CHECK(i >= 0);
     CHECK_EQ(supported.st->value(i), 0);
-    CHECK_EQ(supported.ext.settings[i].nvalues, 3);
+    CHECK_EQ(supported.ext.settings[i].nvalues, 4);
+    CHECK_STR(supported.ext.settings[i].values[3], "Strong");
     supported.st->set(i, 2);
     CHECK(supported.st->save());
     Rig restarted(&testcore::desc, &supported.fs, "/usb0/cores/scan.cfg", &env);
@@ -766,6 +875,7 @@ static void scanline_settings()
 int main()
 {
     scanline_settings();
+    scanline_table();
     set_system_same_family();
     layout_table();
     fixed_frame();

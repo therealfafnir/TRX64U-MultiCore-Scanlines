@@ -114,6 +114,10 @@ public:
     // T256 D10: where the running picture of a frame-buffer core stands on the menu's canvas (the canvas video_place_menu names for the mode), in canvas pixels, the rectangle of the whole shown
     // picture: it may reach beyond the canvas (a Fit picture on a mode whose canvas is smaller than its active area). A C64-type core (its picture is the host's scaler's) has one when the gateware has the VIC scaler and set_vic_scale told the Scale in force: the 400 x 270 (400 x 240 at 60 Hz) window laid out by that Scale in the mode's active area. False otherwise, and for any other core before init().
     bool picture_rect(int *x, int *y, int *w, int *h) const;
+    // T306: the rows the shown picture takes on the output, for the scanline table (video_scan_table): the first row and the number of rows in lines of the mode's active area
+    // (*vact of them), the source rows shown in them, and the source rows one line of the machine takes. That is 2 for a picture of more than 320 rows: no 15 kHz machine has
+    // that many lines in a field, so such a buffer holds every line twice (the Amiga's 540, the SNES's 448), and 1 otherwise. False: no picture of the core's on the output.
+    bool scan_rows(int *vact, int *y0, int *oh, int *h, int *line_rows) const;
     // T113: a core with two pictures (the C128: VIC-IIe through the host's scaler, VDC on this layer) keeps the layer off while the other one is
     // shown. show() then writes the layer set with the layer off, so every caller that gives the layer back (menu close, Freeze) keeps it dark.
     void set_hidden(bool h) { hidden_ = h; }

@@ -190,7 +190,7 @@ Built and benched; what is left is a step on the board (Alex, 2026-10-28, transl
 | T302 | 3 | 📝 | A change of a core's version line builds no bitstream (version out of the key) (#341) | Proposed 12-13 (Alex): after 0.3.2, at once | [T302](docs/specs/T302-core-version-out-of-bitstream-key.md) |
 | T303 | 3 | 📝 | The SDK is released by a pipeline of its own, decoupled from the package release (#342) | Proposed 12-13 (Alex, with A42); design open | [T303](docs/specs/T303-sdk-own-pipeline.md) |
 | T304 | 3 | 📝 | Each Gideon firmware keeps its own settings although all share one flash store (settings seesaw) (#150) | Proposed 12-13 (Alex): D1-D3 decided; not built | [T304](docs/specs/T304-gideon-settings-seesaw.md) |
-| T306 | 3 | ?? | Per-core HDMI scanlines using the scaler row phase | Proposed 12-13 | [T306](docs/specs/T306-hdmi-scanlines.md) |
+| T306 | 3 | ?? | Per-core HDMI scanlines from a row table the app writes | Proposed 12-13 | [T306](docs/specs/T306-hdmi-scanlines.md) |
 | T305 | 3 | 📝 | Every core app and the host power-cycle and power off from F8 System and a hotkey (#327) | Proposed 12-13 (Alex): D1-D4 decided; not built | [T305](docs/specs/T305-power-cycle-power-off-menu.md) |
 | T224 | 2 | ✅ | "Boot safe graphics mode" in the config overlay (RIGHT): one start with Picture Auto, Scale Integer, Smoothing Off | Done 11-18 (Alex: shipped = done) | [T224](docs/specs/done/T224-picture-reset.md) |
 | T175 | 3 | ✅ | Diag core: a timed probe engine plus TOML tests measure the joystick/paddle ports, results to SD | Done 12-07: shipped in 0.3.0-rc3 and in use (spec sweep) | [T175](docs/todo/T175.md) |

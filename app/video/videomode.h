@@ -186,8 +186,16 @@ bool video_apply_gateware(int sys, int hdmi);
 bool video_gateware_vic_scale(void);
 bool video_set_scale_gateware(int scale);
 // T227: does that gateware also smooth (video_gw_has_smooth)? And set the smoothing (0 / 1). Board side.
+// T306 D1: the scanline table, one value g per active output row (0 unchanged .. 63: the row's picture times (64 - g) / 64). Pure.
+// The picture takes the rows y0 .. y0 + oh - 1 of the vact active rows and shows h source rows in them (output row y shows source row
+// floor(y * h / oh)); a line of the machine is line_rows source rows. The dark part of a machine line is its lower zone256 / 256; an output
+// row gets depth64 times the share of its footprint [y * h / oh, (y + 1) * h / oh) that lies in a dark part, rounded. Every machine line
+// gets the same sum, at a fractional scale too. Rows outside the picture are 0. table has vact entries (VID_SCAN_ROWS at most).
+#define VID_SCAN_ROWS 1088
+void video_scan_table(uint8_t *table, int vact, int y0, int oh, int h, int line_rows, int zone256, int depth64);
+// T306: does the gateware have the scanline table (0x4F0E reads 0xB8 | on)? And write it: the first `rows` rows, then on; rows 0 or no table: off. Board side.
 bool video_gateware_scanlines(void);
-void video_set_scanlines_gateware(int value);
+void video_set_scanlines_gateware(const uint8_t *table, int rows);
 bool video_gateware_vic_smooth(void);
 bool video_set_smooth_gateware(int on);
 // T234: does the gateware under this core have Frame follow (video_gw_has_follow)? And set it (0 / 1). Board side.

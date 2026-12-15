@@ -13,8 +13,11 @@
 // lock is dropped and taken again within two VIC frames, else it holds; then NF frames are checked with S.
 // +extra (T59, T62 G09): then the palette is rewritten through the bus port during a vertical blanking and one frame must show the
 // new colours; then scan = 1 and one frame must show the last output line of every VIC line at 25 % (each channel >> 2).
+// T306 (also +extra): then the scanline table (mode_req.v scan_lut) holds tg(row) for every active output row, the table is switched on and
+// smoothing is asked for: one frame must show every window pixel as its nearest colour x (16 - tg(row)[5:2]) / 16 (smoothing stays off).
 // +mut=N, the negative controls (each run must FAIL): 1 the align line 10 lines early (a pixel read before the VIC wrote it), 2 the
-// align line 70 lines late (the ring overtaken), 3 the horizontal step hd one larger (wrong pixels, window size).
+// align line 70 lines late (the ring overtaken), 3 the horizontal step hd one larger (wrong pixels, window size), 4 (with +extra) the
+// scanline table expected one row further down.
 `timescale 1ns/1fs
 module tb;
 `include "scpu_hdmi_modes.vh"
@@ -96,7 +99,7 @@ module tb;
     endtask
 
     // ---- the DUTs
-    reg rst = 1, scan = 0;
+    reg rst = 1, scan = 0, scan_on = 0, smooth_r = 0;
     reg [3:0] mode = 0;
     reg [1:0] scale = 1;
     wire ce, t_de, t_hs, t_vs, running, aligned, align, locked;
@@ -112,9 +115,27 @@ module tb;
         .ph_e(), .mode_q(mode_q));
     vic_scaler dut (.vclk(vclk), .pix(pix), .px(x), .py(y), .clk(clk), .rst(rst), .ce(ce),
         .pal_clk(pclk), .pal_we(pal_we), .pal_addr(pal_addr), .pal_wdata(pal_wdata),
-        .mode(mode_q), .scale(scale), .smooth(1'b0), .t_de(t_de), .t_hs(t_hs), .t_vs(t_vs), .t_cx(t_cx), .t_cy(t_cy),
+        .mode(mode_q), .scale(scale), .smooth(smooth_r), .t_de(t_de), .t_hs(t_hs), .t_vs(t_vs), .t_cx(t_cx), .t_cy(t_cy),
         .xact0(xact0), .yact0(yact0), .hact(hact), .vact(vact), .htot_m1(htot_m1), .geom(geom), .align(align),
-        .rgb(rgb), .de(de), .hs(hs), .vs(vs), .cx(cx), .cy(cy), .locked(locked), .blank(1'b0), .x_text(), .scan(scan));
+        .rgb(rgb), .de(de), .hs(hs), .vs(vs), .cx(cx), .cy(cy), .locked(locked), .blank(1'b0), .x_text(), .scan(scan),
+        .scan_on(scan_on), .scan_row(scan_row));
+    // T306: the scanline table, written by the bench in the palette port's clock
+    reg        st_we = 0;
+    reg [10:0] st_wa = 0;
+    reg [5:0]  st_wd = 0;
+    wire [5:0] scan_row;
+    scan_lut #(.BLOCK(1)) slut (.clk_w(pclk), .we(st_we), .wa(st_wa), .wd(st_wd),
+                                .clk(clk), .ce(ce), .cx(t_cx), .cy(t_cy), .yact0(yact0), .row(scan_row));
+    function [5:0] tg(input integer r);
+        tg = (r * 11 + 5) % 64;
+    endfunction
+    function [7:0] dark(input [7:0] ch, input integer row);
+        integer f;
+        begin
+            f = tg(row) >> 2;
+            dark = (ch * (16 - f)) >> 4;
+        end
+    endfunction
 
     // ---- the expected geometry of the scale in use (from hm_geom, as the tool wrote it)
     integer hn, hd, vn, vd, xw0, yw0, ww, wh, fails = 0;
@@ -149,7 +170,7 @@ module tb;
     endfunction
 
     // ---- checks, while `chk`: stage 1 (address and ring) at every ce, the output at every ce
-    reg chk = 0, scan_chk = 0, started = 0;
+    reg chk = 0, scan_chk = 0, tab_chk = 0, started = 0;
     integer clocks, fclocks, wpix, npix, ox, oy, ex, ey, rrow, ral, frames = 0, aligns = 0;
     reg [23:0] want_rgb, c;
     real tf0, tfr, vf;
@@ -175,6 +196,7 @@ module tb;
             if (de && in_win(ox, oy)) begin
                 c = epal[ex_of(ox) % 16 ^ ey_of(oy) % 16];
                 want_rgb = (scan_chk && last_of(oy)) ? {2'b00, c[23:18], 2'b00, c[15:10], 2'b00, c[7:2]} : c;
+                if (tab_chk) want_rgb = {dark(c[23:16], oy + (mut == 4)), dark(c[15:8], oy + (mut == 4)), dark(c[7:0], oy + (mut == 4))};
                 wpix = wpix + 1;
             end else want_rgb = 24'h000000;
             if (started && rgb !== want_rgb) fail("rgb", rgb, want_rgb);
@@ -267,7 +289,16 @@ module tb;
             scan = 1; repeat (10) @(posedge clk); scan_chk = 1;
             check_frames(1);
             scan_chk = 0;
-            $display("palette (T59) and scan lines (T62 G09): 1 frame each checked");
+            // T306: the table in use, smoothing asked for
+            scan = 0;
+            for (pi = 0; pi < 1088; pi = pi + 1) begin
+                @(posedge pclk); st_we <= 1; st_wa <= pi; st_wd <= tg(pi);
+            end
+            @(posedge pclk); st_we <= 0;
+            scan_on = 1; smooth_r = 1; repeat (10) @(posedge clk); tab_chk = 1;
+            check_frames(1);
+            tab_chk = 0;
+            $display("palette (T59), scan lines (T62 G09) and the scanline table (T306): 1 frame each checked");
         end
         if (fails == 0) $display("PASS scaler mode %0d scale %0d%0s%0s", m, sc, sc2 >= 0 ? " +change" : "", extra ? " +palette +scan" : "");
         else $display("FAIL scaler mode %0d scale %0d: %0d checks", m, sc, fails);

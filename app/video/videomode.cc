@@ -166,6 +166,39 @@ void video_layout_aspect(int w, int h, int ax, int ay, int hdmi, int sys, int sc
     if (y0) *y0 = py;
 }
 
+void video_scan_table(uint8_t *table, int vact, int y0, int oh, int h, int line_rows, int zone256, int depth64)
+{
+    if (vact > VID_SCAN_ROWS) {
+        vact = VID_SCAN_ROWS;
+    }
+    for (int r = 0; r < vact; r++) {
+        table[r] = 0;
+    }
+    if (oh <= 0 || h <= 0 || line_rows <= 0 || zone256 <= 0 || depth64 <= 0) {
+        return;
+    }
+    // positions in units of 1 / oh source rows: output row y is [y h, (y + 1) h), a machine line is `line` long and its dark part the last `zone` of it
+    const long line = (long)oh * line_rows;
+    const long zone = line * (zone256 > 256 ? 256 : zone256) / 256;
+    for (int y = 0; y < oh; y++) {
+        const int r = y0 + y;
+        if (r < 0 || r >= vact) {
+            continue;
+        }
+        const long start = (long)y * h, end = start + h;
+        long overlap = 0;
+        for (long n = start / line; n * line < end; n++) {
+            const long zs = n * line + (line - zone), ze = (n + 1) * line;
+            const long lo = start > zs ? start : zs, hi = end < ze ? end : ze;
+            if (hi > lo) {
+                overlap += hi - lo;
+            }
+        }
+        const long v = (2L * depth64 * overlap + h) / (2L * h);
+        table[r] = (uint8_t)(v > 63 ? 63 : v);
+    }
+}
+
 int video_mode_fits(int w, int h, bool allow_pc_modes)
 {
     if (w <= 0 || h <= 0) {
@@ -490,16 +523,25 @@ bool video_set_scale_gateware(int scale)
     return video_gw_set_scale_io(&k_gw_io, scale, GW_SCALE_TIMEOUT_MS);
 }
 
-static constexpr uint32_t GW_SCANLINES = 0x4F0E;
+// T306 D2: the scanline table of mode_req.v: 0x4F0F rewinds its write pointer, 0x4F0D writes a row and steps on, 0x4F0E b0 is "in use" and reads 0xB8 | b0
+static constexpr uint32_t GW_SCAN_DATA = 0x4F0D, GW_SCANLINES = 0x4F0E, GW_SCAN_REWIND = 0x4F0F;
 
 bool video_gateware_scanlines(void)
 {
-    return (gw_rd(GW_SCANLINES) & 0xF8) == 0xB0;
+    return (gw_rd(GW_SCANLINES) & 0xFE) == 0xB8;
 }
 
-void video_set_scanlines_gateware(int value)
+void video_set_scanlines_gateware(const uint8_t *table, int rows)
 {
-    gw_wr(GW_SCANLINES, value >= 1 && value <= 2 ? value : 0);
+    if (!table || rows <= 0) {
+        gw_wr(GW_SCANLINES, 0);
+        return;
+    }
+    gw_wr(GW_SCAN_REWIND, 0);
+    for (int r = 0; r < rows && r < VID_SCAN_ROWS; r++) {
+        gw_wr(GW_SCAN_DATA, table[r] & 63);
+    }
+    gw_wr(GW_SCANLINES, 1);
 }
 
 bool video_gateware_vic_smooth(void)

@@ -2,8 +2,8 @@
 """T164 WP5, scenario S7: the model behind host/sim/pixscale.
 
   model.py selftest                         the geometry function against the application's table (test_scale.cc)
-  model.py plan  MODE SW SH FMT OUTDIR [full|nn|ctl|ctlnn]   writes OUTDIR/plan.hex: the steps of one run
-  model.py check MODE SW SH FMT OUTDIR [full|nn|ctl|ctlnn]   compares OUTDIR/f<frame>.hex with the expected frames
+  model.py plan  MODE SW SH FMT OUTDIR [full|nn|ctl|ctlnn|scan]   writes OUTDIR/plan.hex: the steps of one run
+  model.py check MODE SW SH FMT OUTDIR [full|nn|ctl|ctlnn|scan|scanctl]   compares OUTDIR/f<frame>.hex with the expected frames
 
 The geometry (Integer, Fit, Fill) is the application's: video_layout_scaled in app/video/videomode.cc, ported line by line.
 Nearest is exact: output pixel (x, y) is source pixel (floor(x * SW / OW), floor(y * SH / OH)). Smoothing is the bilinear mean of the
@@ -11,7 +11,11 @@ two source pixels and the two source lines the position falls between, weights =
 to the nearest integer; the pixel must be within one LSB of it. An axis on which the source is larger than the output stays nearest,
 the vertical axis too when a source line is more than 128 words (format 2, SW > 512): the layer's rule. The colour key (format 1) makes
 the pixel transparent when the nearest source pixel (floor, floor) is the key.
+T306 (kind scan): the scanline table is in use. The bench writes g(r) = scan_g(r) for active output row r; the layer's pixel of that row is
+its picture x (64 - g) / 64, rounded to the nearest integer, with no vertical smoothing (nearest lines); horizontal smoothing stays. Nearest
+is exact, smoothed within one LSB. scanctl is the control: the same frames against the table moved by one row, which must fail.
 """
+import os
 import sys
 import numpy as np
 
@@ -27,6 +31,11 @@ MODES = {
 }
 NAMES = ['Fill', 'Fit', 'Integer', 'Down']
 KEY = 0xF81F
+
+
+def scan_g(r):
+    """the table of the bench (tb_pixscale.v scan_g): every value 0..63, in no order the scaler's steps share"""
+    return (r * 11 + 5) % 64
 FILL, FIT, INTEGER, DOWN = 0, 1, 2, 3
 
 
@@ -78,6 +87,17 @@ def steps(mode, sw, sh, fmt, kind):
     out = []
     # kind: full = all four sizes nearest and smoothed; nn = nearest only (the build without smoothing); ctl = Fit, nearest and smoothed;
     # ctlnn = Fit, nearest
+    # T306, kind scan: the table in use: Fit nearest and smoothed, Integer and Down nearest, then Fit smoothed with the table off again
+    # (vertical smoothing comes back). scanctl: the same steps, checked against the table moved by one row
+    if kind in ('scan', 'scanctl'):
+        for pol, sm, sc in ((FIT, 0, 1), (FIT, 1, 1), (INTEGER, 0, 1), (DOWN, 0, 1), (FIT, 1, 0)):
+            if pol == DOWN:
+                ow, oh, x0, y0 = sw * 3 // 4, sh * 3 // 4, 30, 30
+            else:
+                ow, oh, x0, y0 = layout(sw, sh, m['hact'], m['vact'], pol)
+            out.append(dict(ow=ow, oh=oh, x0=x0, y0=y0, ga=200 if (sm and sc) else 255, sm=sm, ken=1 if fmt == 1 else 0, pol=pol,
+                            scan=sc, shift=1 if kind == 'scanctl' else 0))
+        return out
     for sm in ((0,) if kind in ('nn', 'ctlnn') else (0, 1)):
         for pol in ((FIT,) if kind in ('ctl', 'ctlnn') else (FILL, FIT, INTEGER, DOWN)):
             if pol == DOWN:
@@ -96,10 +116,10 @@ def plan(mode, sw, sh, fmt, outdir, kind):
         for s in st:
             for k in ('ow', 'oh', 'x0', 'y0', 'ga', 'sm', 'ken'):
                 f.write('%08x\n' % s[k])
-            f.write('%08x\n' % 0)
+            f.write('%08x\n' % s.get('scan', 0))
     for i, s in enumerate(st):
-        print('step %d: %s %s %dx%d at (%d,%d) alpha %d smooth %d' %
-              (i, mode, NAMES[s['pol']], s['ow'], s['oh'], s['x0'], s['y0'], s['ga'], s['sm']))
+        print('step %d: %s %s %dx%d at (%d,%d) alpha %d smooth %d scan %d' %
+              (i, mode, NAMES[s['pol']], s['ow'], s['oh'], s['x0'], s['y0'], s['ga'], s['sm'], s.get('scan', 0)))
 
 
 def rgb24(raw, fmt):
@@ -122,14 +142,19 @@ def expect(sw, sh, fmt, raw, s, m):
     sx = (x * sw) // ow
     sy = (y * sh) // oh
     hsm = s['sm'] and sw <= ow
-    vsm = s['sm'] and sh <= oh and (fmt == 1 or sw <= 512)
+    scan = s.get('scan', 0)
+    vsm = s['sm'] and sh <= oh and (fmt == 1 or sw <= 512) and not scan and not os.environ.get('PIXSCALE_NOVSM')   # T306: a copy built with VSMOOTH = 0
     sx1 = np.minimum(sx + 1, sw - 1) if hsm else sx
     sy1 = np.minimum(sy + 1, sh - 1) if vsm else sy
     wh = (((x * sw) % ow) / ow)[None, :, None] if hsm else 0.0
     wv = (((y * sh) % oh) / oh)[:, None, None] if vsm else 0.0
     t = P[sy][:, sx] * (1 - wh) + P[sy][:, sx1] * wh
     bt = P[sy1][:, sx] * (1 - wh) + P[sy1][:, sx1] * wh
-    fg = np.floor(t * (1 - wv) + bt * wv + 0.5).astype(np.int64)
+    if scan:
+        g = np.array([scan_g(y0 + r + s.get('shift', 0)) for r in range(oh)], dtype=np.float64)[:, None, None]
+        fg = np.floor(t * (64 - g) / 64 + 0.5).astype(np.int64)
+    else:
+        fg = np.floor(t * (1 - wv) + bt * wv + 0.5).astype(np.int64)
     # the picture below
     xa = m['htot'] - m['hact']
     ya = m['vtot'] - m['vact']
@@ -173,8 +198,9 @@ def check(mode, sw, sh, fmt, outdir, kind):
         late = [r for r in range(s['oh']) if (got[r] == bgc[r]).all() and (e[r] != bgc[r]).any()]
         nbad = int(bad.sum())
         smax = int(diff.max())
-        print('%s step %d (%s, %s): %d of %d pixels off by more than %d (max %d), %d late lines' %
-              ('ok  ' if nbad == 0 and not late else 'FAIL', i, name, 'smooth' if s['sm'] else 'nearest', nbad, n, tol, smax, len(late)))
+        print('%s step %d (%s, %s%s): %d of %d pixels off by more than %d (max %d), %d late lines' %
+              ('ok  ' if nbad == 0 and not late else 'FAIL', i, name, 'smooth' if s['sm'] else 'nearest', ', scanlines' if s.get('scan') else '',
+               nbad, n, tol, smax, len(late)))
         if nbad or late:
             errors += 1
             if nbad:

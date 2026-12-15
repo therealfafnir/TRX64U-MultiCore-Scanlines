@@ -1,101 +1,111 @@
 `timescale 1ns/1ps
-// T306 S2: common register, VIC attenuation and frame-buffer row recurrence.
+// T306 S3: the scanline table and its registers (mode_req.v, scan_lut): 0x4F0F rewinds the pointer, 0x4F0D writes a row and steps on,
+// 0x4F0E b0 switches the table on and reads 0xB8 | b0. The value of an output line is out from cx = 3 of that line and stays to the
+// line's end; above the active area it is 0. Both builds of the table (block RAM, distributed RAM) run side by side, the second one
+// with a pixel enable every third clock. The pixel arithmetic is host/sim/pixscale's (kind scan).
 module tb_scanlines;
     reg clk = 0;
     always #5 clk = ~clk;
     reg we = 0;
+    reg [14:0] addr = 0;
     reg [7:0] data = 0;
-    wire [7:0] readback;
-    wire hit;
-    wire [2:0] config_out;
-    mode_req request (.clk_sys(clk), .we(we), .addr(15'h4F0E), .wdata(data),
-                      .rdata(readback), .rhit(hit), .clk50(clk), .c64_type(1'b0),
-                      .fam_v60(1'b0), .clk_pix(clk), .gt_ready(1'b0),
-                      .pix_locked(1'b0), .running(1'b0), .mode_q(4'd0), .scan_cfg(config_out));
+    localparam [10:0] YA = 11'd3;
+    localparam integer HT = 40, VT = 30, ROWS = VT - 3;
 
-    wire [23:0] vic_rgb;
-    wire vic_de, vic_hs, vic_vs;
-    wire [11:0] vic_x;
-    wire [10:0] vic_y;
-    vic_scaler vic (.clk(clk), .scan(1'b1), .scan_cfg(config_out), .rgb(vic_rgb),
-        .de(vic_de), .hs(vic_hs), .vs(vic_vs), .cx(vic_x), .cy(vic_y));
-    reg [11:0] x = 0;
-    reg [10:0] y = 0;
-    reg [10:0] out_height = 5;
-    reg signed [14:0] vd1 = -3, vd2 = -8;
-    wire [23:0] fb_rgb;
-    wire [25:0] fb_ctl;
-    pix_layer #(.SMOOTH(0)) fb (.clk_sys(clk), .we(1'b0), .re(1'b0), .clk(clk),
-        .ce(1'b1), .scan_cfg(config_out[1:0]), .rgb_in(24'h102030),
-        .de_in(x >= 32), .hs_in(x < 10), .vs_in(y == 0), .cx_in(x), .cy_in(y),
-        .rgb(fb_rgb), .de(fb_ctl[25]), .hs(fb_ctl[24]), .vs(fb_ctl[23]),
-        .cx(fb_ctl[22:11]), .cy(fb_ctl[10:0]));
+    // the mode's counters: the first on every clock, the second on its enable
+    reg [11:0] x1 = 0, x3 = 0;
+    reg [10:0] y1 = 0, y3 = 0;
+    reg [1:0]  ph = 0;
+    wire       ce3 = ph == 2'd2;
+    always @(posedge clk) begin
+        ph <= ce3 ? 2'd0 : ph + 2'd1;
+        x1 <= (x1 == HT - 1) ? 12'd0 : x1 + 12'd1;
+        if (x1 == HT - 1) y1 <= (y1 == VT - 1) ? 11'd0 : y1 + 11'd1;
+        if (ce3) begin
+            x3 <= (x3 == HT - 1) ? 12'd0 : x3 + 12'd1;
+            if (x3 == HT - 1) y3 <= (y3 == VT - 1) ? 11'd0 : y3 + 11'd1;
+        end
+    end
 
-    task set_strength(input [7:0] value);
+    wire [7:0] rd_b, rd_l;
+    wire hit_b, hit_l, on_b, on_l;
+    wire [5:0] row_b, row_l;
+    mode_req #(.SCAN_BLOCK(1)) blk (.clk_sys(clk), .we(we), .addr(addr), .wdata(data), .rdata(rd_b), .rhit(hit_b),
+        .clk50(clk), .c64_type(1'b0), .fam_v60(1'b0), .clk_pix(clk), .gt_ready(1'b0), .pix_locked(1'b0), .running(1'b0),
+        .mode_q(4'd0), .scan_on(on_b), .t_ce(1'b1), .t_cx(x1), .t_cy(y1), .yact0(YA), .scan_row(row_b));
+    mode_req #(.SCAN_BLOCK(0)) lut (.clk_sys(clk), .we(we), .addr(addr), .wdata(data), .rdata(rd_l), .rhit(hit_l),
+        .clk50(clk), .c64_type(1'b0), .fam_v60(1'b0), .clk_pix(clk), .gt_ready(1'b0), .pix_locked(1'b0), .running(1'b0),
+        .mode_q(4'd0), .scan_on(on_l), .t_ce(ce3), .t_cx(x3), .t_cy(y3), .yact0(YA), .scan_row(row_l));
+
+    reg [5:0] want [0:ROWS-1];
+    integer errors = 0, checked = 0, i;
+    reg armed = 0;
+    always @(negedge clk) if (armed) begin
+        if (x1 >= 3) begin
+            checked = checked + 1;
+            if (row_b !== (y1 >= YA ? want[y1 - YA] : 6'd0)) begin
+                errors = errors + 1;
+                if (errors < 6) $display("FAIL block RAM line %0d cx %0d: %0d", y1, x1, row_b);
+            end
+        end
+        if (x3 >= 3) begin
+            checked = checked + 1;
+            if (row_l !== (y3 >= YA ? want[y3 - YA] : 6'd0)) begin
+                errors = errors + 1;
+                if (errors < 6) $display("FAIL distributed RAM line %0d cx %0d: %0d", y3, x3, row_l);
+            end
+        end
+    end
+
+    task wr(input [14:0] a, input [7:0] d);
+        begin @(negedge clk); addr = a; data = d; we = 1; @(negedge clk); we = 0; end
+    endtask
+    task expect_reg(input [7:0] value);
         begin
-            @(negedge clk); we = 1; data = value;
-            @(negedge clk); we = 0;
-            repeat (5) @(negedge clk);
-            if (!hit || readback !== (8'hB4 | value)) $fatal(1, "scanline register: %h", readback);
+            @(negedge clk); addr = 15'h4F0E; @(negedge clk);
+            if (!hit_b || !hit_l || rd_b !== value || rd_l !== value) begin
+                errors = errors + 1; $display("FAIL 0x4F0E reads %h / %h, want %h", rd_b, rd_l, value);
+            end
         end
     endtask
-
-    task check_frame(input integer height, input [23:0] dark);
-        integer line, col;
-        reg [23:0] expected;
+    task frames(input integer n);
+        // from a frame start of the slower counter, n of its frames (the faster one runs three times as many)
         begin
-            out_height = height; vd1 = 2 - height; vd2 = 2 - 2*height;
-            for (line = 0; line < height+2; line = line+1) begin
-                for (col = 0; col < 80; col = col+1) begin
-                    @(negedge clk); x = col; y = line;
-                    if (col == 65 && line >= 1 && line <= height) begin
-                        expected = (height > 2 && (line == (height+1)/2 || line == height)) ? dark : 24'hC08040;
-                        if (fb_rgb !== expected) $fatal(1, "frame-buffer %0d rows, line %0d: %h expected %h", height, line, fb_rgb, expected);
-                        if (fb_ctl !== {3'b100, 12'd56, y}) $fatal(1, "control timing changed: %h", fb_ctl);
-                    end
-                end
-            end
+            armed = 0;
+            while (!(x3 == 0 && y3 == 0 && ce3)) @(negedge clk);
+            repeat (4 * HT * 3) @(negedge clk);         // both tables have read every row since the last write
+            while (!(x3 == 0 && y3 == 0 && ce3)) @(negedge clk);
+            armed = 1;
+            repeat (n * HT * VT * 3) @(negedge clk);
+            armed = 0;
         end
     endtask
 
     initial begin
-        force vic.s2_edge = 0; force vic.s2_win = 1; force vic.s2_last = 1;
-        force vic.pal_rgb = 24'hC08040;
-        // Supply a flat, opaque source at E5. The production row recurrence and blend remain active.
-        force fb.f_en = 1; force fb.f_ys = 1; force fb.f_oh = out_height;
-        force fb.f_vd0 = 2; force fb.f_vd1 = vd1; force fb.f_vd2 = vd2;
-        force fb.f_ga = 256; force fb.f_vsm = 0; force fb.fg888 = 24'hC08040; force fb.on5 = 1;
-        repeat (5) @(negedge clk);
-        if (!hit || readback !== 8'hB0 || vic_rgb !== 24'h302010) $fatal(1, "legacy scanline path");
-        set_strength(0);
-        if (vic_rgb !== 24'hC08040) $fatal(1, "VIC bypass");
-        check_frame(5, 24'hC08040);
-        set_strength(1);
-        if (vic_rgb !== 24'h906030) $fatal(1, "VIC Soft");
-        check_frame(4, 24'h906030);
-        set_strength(2);
-        if (vic_rgb !== 24'h604020) $fatal(1, "VIC Medium");
-        check_frame(5, 24'h604020);
-        check_frame(2, 24'h604020);
-        force fb.on5 = 0;
-        repeat (12) @(negedge clk);
-        if (fb_rgb !== 24'h102030) $fatal(1, "background was filtered");
-        force vic.s2_last = 0;
-        repeat (2) @(negedge clk);
-        if (vic_rgb !== 24'hC08040) $fatal(1, "VIC undimmed row");
-        // Change colour and every raster control on adjacent pixels to expose a one-clock slip.
-        force vic.s2_ctl = 3'b110; force vic.s2_h = 12'd100; force vic.s2_v = 11'd200;
-        force vic.pal_rgb = 24'hA06020; force vic.s2_last = 1;
-        @(negedge clk);
-        force vic.s2_ctl = 3'b001; force vic.s2_h = 12'd101; force vic.s2_v = 11'd201;
-        force vic.pal_rgb = 24'hC08040; force vic.s2_last = 0;
-        @(negedge clk);
-        if ({vic_de, vic_hs, vic_vs, vic_x, vic_y, vic_rgb} !==
-            {3'b110, 12'd100, 11'd200, 24'h503010}) $fatal(1, "VIC dim pixel alignment");
-        @(negedge clk);
-        if ({vic_de, vic_hs, vic_vs, vic_x, vic_y, vic_rgb} !==
-            {3'b001, 12'd101, 11'd201, 24'hC08040}) $fatal(1, "VIC bright pixel alignment");
-        $display("PASS HDMI scanlines");
+        for (i = 0; i < ROWS; i = i + 1) want[i] = 6'd0;
+        repeat (4) @(negedge clk);
+        expect_reg(8'hB8);
+        if (on_b || on_l) begin errors = errors + 1; $display("FAIL the table is on after reset"); end
+        frames(1);                                      // an unwritten table reads 0
+        wr(15'h4F0F, 8'h00);
+        for (i = 0; i < ROWS; i = i + 1) begin
+            want[i] = (i * 5 + 1) % 64;
+            wr(15'h4F0D, {2'b11, want[i]});             // bits 7:6 are not kept
+        end
+        wr(15'h4F0E, 8'h01);
+        expect_reg(8'hB9);
+        if (!on_b || !on_l) begin errors = errors + 1; $display("FAIL the table is not on"); end
+        frames(2);
+        // a rewind starts at row 0 again; the rows behind the pointer keep their values
+        wr(15'h4F0F, 8'hFF);
+        want[0] = 6'd63; wr(15'h4F0D, 8'd63);
+        want[1] = 6'd0;  wr(15'h4F0D, 8'd0);
+        frames(2);
+        wr(15'h4F0E, 8'hFE);                            // only bit 0 counts
+        expect_reg(8'hB8);
+        if (on_b || on_l) begin errors = errors + 1; $display("FAIL the table is still on"); end
+        if (errors != 0 || checked < 1000) begin $display("FAIL HDMI scanlines: %0d errors, %0d checks", errors, checked); $fatal(1); end
+        $display("PASS HDMI scanlines (%0d checks)", checked);
         $finish;
     end
 endmodule

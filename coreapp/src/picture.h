@@ -83,6 +83,10 @@ int picture_safe(CoreCtx *c);
 // write CoreIo::video_format first so the requested row can come up. No change, no call.
 void picture_set_system(CoreCtx *c, int sys);
 
+// T306: the Scanlines value (0 Off .. 3 Strong; -1: the one in force) goes into the gateware's table, made for the rows the picture takes now. picture_service calls it
+// on every turn and writes only when those rows changed; `force` writes anyway.
+void scanlines_apply(CoreCtx *c, int value, bool force);
+
 void picture_register(OpRegistry &r);       // Picture, Scale and Smoothing
 
 // T164 G12, Q7: called on every pass of the application's loop, menu open or not. Every ~500 ms it looks at the hot-plug line and the screen's

@@ -87,7 +87,8 @@
 module pix_layer #(
     parameter [9:0] X0S = 10'd96,       // still window, as vic_scaler's X0, Y0
     parameter [8:0] Y0S = 9'd16,
-    parameter       SMOOTH = 1          // 1: bilinear smoothing (PX_CTRL b6), 0: nearest only
+    parameter       SMOOTH = 1 ,         // 1: bilinear smoothing (PX_CTRL b6), 0: nearest only
+    parameter       VSMOOTH = 1         // T306: 0 builds no vertical smoothing (PX_CTRL b6 then smooths across a line only); the blend stays for the scanlines
 ) (
     input  wire         clk_sys,
     input  wire         we,
@@ -144,7 +145,8 @@ module pix_layer #(
     input  wire [10:0]  vact,
     input  wire [11:0]  xact0,
     input  wire [10:0]  yact0,
-    input  wire [1:0]   scan_cfg,       // T306: intensity, from clk_sys
+    input  wire         scan_on,        // T306: the scanline table is in use (clk_sys, quasi static; taken at a frame start)
+    input  wire [5:0]   scan_row,       // T306: the table's value g of the output line now on cx_in / cy_in (clk; changes in a line's first pixels)
     input  wire [23:0]  rgb_in,
     input  wire         de_in, hs_in, vs_in,
     input  wire [11:0]  cx_in,
@@ -308,7 +310,7 @@ module pix_layer #(
     wire [9:0]  f_wc = (c_w > 16'd960) ? 10'd960 : c_w[9:0];
     wire [10:0] f_hc = (c_h > 16'd1080) ? 11'd1080 : c_h[10:0];
     wire        hsm_new = SMOOTH != 0 && c_ctrl[6] && {6'd0, f_wc} <= c_ow;
-    wire        vsm_new = SMOOTH != 0 && c_ctrl[6] && {5'd0, f_hc} <= c_oh && (!fmt2_new || f_wc <= 10'd512);
+    wire        vsm_new = SMOOTH != 0 && VSMOOTH != 0 && c_ctrl[6] && {5'd0, f_hc} <= c_oh && (!fmt2_new || f_wc <= 10'd512);
     wire       en_new = c_ctrl[0] && (c_ctrl[3:1] == 3'd1 || fmt2_new || (fmt3_new && fol_valid)) && c_w != 0 && c_h != 0 && c_ow != 0 && c_oh != 0 &&
                         c_ow < 16'd2048 && c_oh < 16'd2048 && c_x0 < {4'd0, hact} && c_y0 < {5'd0, vact};
     // the step of an axis from its accumulator: q = 0, 1 or 2 source steps for the next output step
@@ -348,12 +350,13 @@ module pix_layer #(
     // lines
     reg        row_on = 1'b0, first = 1'b0, line_ok = 1'b0, slot_cur = 1'b0, init_row = 1'b0;
     reg [10:0] m;
-    (* ASYNC_REG = "TRUE" *) reg [1:0] scan_meta = 2'd0, scan_pix = 2'd0;
-    always @(posedge clk) begin
-        scan_meta <= scan_cfg;
-        scan_pix <= scan_meta;
-    end
-    reg [1:0] row_scan = 2'd0;
+    // T306 D3: scanlines. While the table is in use the vertical blend runs with black below and the line's g as its weight, so a line
+    // is its picture x (64 - g) / 64; there is no vertical smoothing then (f_vsm 0: the two-slot line memory, nearest lines).
+    (* ASYNC_REG = "TRUE" *) reg [1:0] scan_s = 2'b00;
+    always @(posedge clk) scan_s <= {scan_s[0], scan_on};
+    reg        f_scan = 1'b0;           // per frame: the table is in use
+    (* DONT_TOUCH = "TRUE" *) reg f_scan_b = 1'b0;   // its copy for bs5 (one per consumer group)
+    reg [5:0]  row_g = 6'd0;            // this output line's g
     reg [10:0] m1 = 11'd0;              // m + 1: the line below the one shown (vertical smoothing)
     reg        vsel = 1'b0;             // the line has a line below it to blend with
     reg [10:0] yl;                      // output lines still to come after this one
@@ -388,7 +391,9 @@ module pix_layer #(
             f_fmt2 <= fmt2_new;
             f_fmt3 <= fmt3_new;
             f_hsm  <= hsm_new;
-            f_vsm  <= vsm_new;
+            f_vsm  <= vsm_new && !(SMOOTH != 0 && scan_s[1]);
+            f_scan <= SMOOTH != 0 && scan_s[1];
+            f_scan_b <= SMOOTH != 0 && scan_s[1];
             f_w    <= f_wc;
             f_hm1  <= f_hc - 11'd1;
             f_ow   <= c_ow[11:0];
@@ -448,8 +453,7 @@ module pix_layer #(
             end
         end
         if (cx_in == 12'd24) begin
-            // Darken the final repeated output row, including the bottom row of the picture.
-            row_scan <= row_on && !first && (vq != 2'd0 || yl == 11'd0) ? scan_pix : 2'd0;
+            row_g <= f_scan ? scan_row : 6'd0;       // T306: scan_row is this line's since cx 3 (mode_req.v scan_lut)
             vsel <= f_vsm && m != f_hm1;
             if (!row_on)
                 line_ok <= 1'b0;
@@ -645,12 +649,12 @@ module pix_layer #(
             for (gi = 4; gi <= 8; gi = gi + 1) kk[gi] <= kk[gi-1];
             // edge 5: to 888; the bottom line is the top one where there is no line below
             ct5   <= f_fmt3 ? pal_t : to888(td, f_fmt2);
-            bs5   <= vsel ? (f_fmt3 ? pal_b : to888(bsel, f_fmt2)) : (f_fmt3 ? pal_t : to888(td, f_fmt2));
+            bs5   <= f_scan_b ? 24'd0 : vsel ? (f_fmt3 ? pal_b : to888(bsel, f_fmt2)) : (f_fmt3 ? pal_t : to888(td, f_fmt2));   // T306: black below, the weight is g
         end
         // ---- edges 6-8 per channel: vertical blend V = T + (B - T) * wv, kept with 6 fractional bits (weight (2 qv + 1) / 2048)
         // edge 9: A / B of the horizontal pair; edges 10-12: H = A + (B - A) * wh, rounded
         reg  [10:0] vwt;
-        always @(posedge clk) if (ce) vwt <= {qv, 1'b1};
+        always @(posedge clk) if (ce) vwt <= f_scan ? {row_g, 5'b00000} : VSMOOTH != 0 ? {qv, 1'b1} : 11'd0;   // T306: g / 64 exactly, 0 = the line as it is
         genvar gc;
         for (gc = 0; gc < 3; gc = gc + 1) begin : ch
             reg signed [8:0]  d6;
@@ -701,17 +705,6 @@ module pix_layer #(
         end
     end endgenerate
 
-    function [7:0] scan_channel;
-        input [7:0] channel;
-        input [1:0] strength;
-        begin
-            case (strength)
-            2'd1: scan_channel = channel - (channel >> 2);
-            2'd2: scan_channel = channel >> 1;
-            default: scan_channel = channel;
-            endcase
-        end
-    endfunction
     reg        on6, on7, on8_;
     reg signed [8:0]  d6 [0:2];
     reg signed [18:0] m7 [0:2], p8 [0:2];
@@ -721,7 +714,7 @@ module pix_layer #(
         for (i = 2; i <= 8; i = i + 1) begin vrgb[i] <= vrgb[i-1]; vctl[i] <= vctl[i-1]; end
         // E5
         for (i = 0; i < 3; i = i + 1)
-            d6[i] <= $signed({1'b0, scan_channel(fg888[8*i +: 8], row_scan)}) - $signed({1'b0, vrgb[5][8*i +: 8]});
+            d6[i] <= $signed({1'b0, fg888[8*i +: 8]}) - $signed({1'b0, vrgb[5][8*i +: 8]});
         on6 <= on5;
         // E6, E7
         for (i = 0; i < 3; i = i + 1) begin
