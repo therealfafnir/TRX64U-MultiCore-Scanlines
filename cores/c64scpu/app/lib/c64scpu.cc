@@ -19,6 +19,8 @@
 #include "memops.h"
 #include "ops_glue.h"
 #include "picture.h"
+#include "settings.h"
+#include "videomode.h"
 #include "mousesink.h"
 #include <stdio.h>
 #include <string.h>
@@ -27,6 +29,7 @@
 // The two drive ROMs the person supplied are kept in `drv` (drive_rom_pick.h): which one the drive holds depends on the JiffyDOS setting, and the
 // setting can change at any time (a put of a ROM and a change of the setting both end in apply_drive_rom).
 struct ScpuState {
+    uint8_t sysmode;                                   // last successful System Mode (power-up PAL)
     CbmRun run;                                         // T206: Run Disk types LOAD"*",8,1 and RUN at READY (the C64's BASIC, cbm_run.cc)
     uint8_t fast;                                       // the speed switch: 1 = 20 MHz
     uint8_t jiffy;                                      // the JiffyDOS setting
@@ -105,11 +108,34 @@ static int op_set_joy(CoreCtx *c, const OpArgs &a, OpOut &)
     return OPE_OK;
 }
 
-static int op_set_sysmode(CoreCtx *c, const OpArgs &a, OpOut &)
+static int op_set_sysmode(CoreCtx *c, const OpArgs &a, OpOut &o)
 {
-    int sys = a.i(0);
+    const int sys = a.i(0);
+    if (sys < 0 || sys > 3) return OPE_ARG;
+    ScpuState *state = scpu_state(c);
+    // mode_req.v takes the family from the machine. Select it before
+    // picture_set_system waits for the corresponding HDMI row.
+    c->io->video_format(sysmode_fmt[sys]);
     picture_set_system(c, sys);
-    c->io->video_format(sysmode_fmt[sys & 3]);
+
+    // picture_set_system updates video_current only after a successful switch.
+    int active, hdmi;
+    const int family = sys == VID_SYS_NTSC60 || sys == VID_SYS_PAL60 ? VID_SYS_NTSC60 : VID_SYS_PAL50;
+    if (c->video && (!video_unpack(video_current, &active, &hdmi) || (active != sys && active != family))) {
+        const int previous = state->sysmode;
+        c->io->video_format(sysmode_fmt[previous]);
+        picture_set_system(c, previous);
+        if (c->settings) {
+            const int i = c->settings->find(KEY_SYSMODE);
+            Settings::Prior prior;
+            if (i >= 0 && c->settings->take_prior(i, &prior)) {
+                c->settings->restore(i, prior);
+            }
+        }
+        snprintf(o.msg, o.msglen, "HDMI did not switch to %s", sysmode_names[sys]);
+        return OPE_FAILED;
+    }
+    state->sysmode = sys;
     return OPE_OK;
 }
 static const ArgSpec sysmode_arg[] = { ARG_INT("value", 0, 3) };

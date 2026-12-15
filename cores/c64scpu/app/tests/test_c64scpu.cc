@@ -9,6 +9,8 @@
 #include <algorithm>
 #include <functional>
 #include "cbm_rig.h"
+#include "videomode.h"
+#include "picture.h"
 #include "drive_model.h"
 #include "d1541_fs.h"
 #include "regset.h"
@@ -37,7 +39,22 @@ extern const CoreDesc c64scpu_desc;            // cores.h lists the shared app's
 
 const CoreDesc *const core_table[] = { &c64scpu_desc, 0 };
 
+// mode_req.v takes the family from the machine, even when HDMI requests another.
+static int machine_family = VID_SYS_PAL50;
+static bool reject_picture;
+bool video_apply_gateware(int sys, int)
+{
+    return !reject_picture && sys == machine_family;
+}
+
 struct ScpuIo : FakeIo {
+    uint32_t mode_before_write = 0;
+    void video_format(uint8_t v) override
+    {
+        mode_before_write = video_current;
+        machine_family = (v & 2) ? VID_SYS_NTSC60 : VID_SYS_PAL50;
+        FakeIo::video_format(v);
+    }
     DriveModel dm;
     uint8_t e[0x100];
     int flushes = 0;
@@ -515,11 +532,31 @@ int main()
         r.apply("Joystick ports");
         CHECK_EQ(r.io.e[T_JOY], 1);
         static const uint8_t fmt[4] = { 0x00, 0x2B, 0x2A, 0x01 };
-        for (int m : { 1, 2, 3, 0 }) {
+        PictureEnv env = {};
+        env.gateware = env.vic_scale = true;
+        CoreDesc desc;
+        Setting items[SETTINGS_MAX];
+        CHECK(!picture_extend(&c64scpu_desc, &desc, items, &env));
+        // The VIC selects the HDMI family from the format register. A request
+        // for the next family cannot complete until the format is written.
+        video_current = video_pack(VID_SYS_PAL50, VID_HDMI_1080P);
+        for (int m : { 1, 2, 3, 0, 2, 0 }) {
+            const uint32_t before = video_current;
+            r.io.mode_before_write = 0;
             r.set("System Mode", m);
-            r.apply("System Mode");
+            CHECK_EQ(r.apply("System Mode").code, OPE_OK);
             CHECK_EQ(r.io.vfmt, fmt[m]);
+            CHECK_EQ(r.io.mode_before_write, before);
+            const int family = m == 1 || m == 2 ? VID_SYS_NTSC60 : VID_SYS_PAL50;
+            CHECK_EQ(video_current, video_pack(family, VID_HDMI_1080P));
         }
+        reject_picture = true;
+        r.set("System Mode", 1);
+        CHECK_EQ(r.apply("System Mode").code, OPE_FAILED);
+        CHECK_EQ(r.io.vfmt, fmt[0]);
+        CHECK_EQ(r.st->value(r.st->find("System Mode")), 0);
+        reject_picture = false;
+        CHECK(!picture_extend(&c64scpu_desc, &desc, items));
     }
     // ---- T206 S1: Run Disk. The disk is mounted, the machine reset, and LOAD"*",8,1 / RUN pressed on the key matrix (not poked into the keyboard buffer:
     // the 65816 reads bank 0 from the SuperCPU's SRAM, scpu_mem.v mir_tab) once the screen shows the prompt. A model of the KERNAL's side: it decodes the

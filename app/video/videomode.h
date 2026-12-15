@@ -186,6 +186,8 @@ bool video_apply_gateware(int sys, int hdmi);
 bool video_gateware_vic_scale(void);
 bool video_set_scale_gateware(int scale);
 // T227: does that gateware also smooth (video_gw_has_smooth)? And set the smoothing (0 / 1). Board side.
+bool video_gateware_scanlines(void);
+void video_set_scanlines_gateware(int value);
 bool video_gateware_vic_smooth(void);
 bool video_set_smooth_gateware(int on);
 // T234: does the gateware under this core have Frame follow (video_gw_has_follow)? And set it (0 / 1). Board side.

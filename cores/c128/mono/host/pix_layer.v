@@ -144,6 +144,7 @@ module pix_layer #(
     input  wire [10:0]  vact,
     input  wire [11:0]  xact0,
     input  wire [10:0]  yact0,
+    input  wire [1:0]   scan_cfg,       // T306: intensity, from clk_sys
     input  wire [23:0]  rgb_in,
     input  wire         de_in, hs_in, vs_in,
     input  wire [11:0]  cx_in,
@@ -347,6 +348,12 @@ module pix_layer #(
     // lines
     reg        row_on = 1'b0, first = 1'b0, line_ok = 1'b0, slot_cur = 1'b0, init_row = 1'b0;
     reg [10:0] m;
+    (* ASYNC_REG = "TRUE" *) reg [1:0] scan_meta = 2'd0, scan_pix = 2'd0;
+    always @(posedge clk) begin
+        scan_meta <= scan_cfg;
+        scan_pix <= scan_meta;
+    end
+    reg [1:0] row_scan = 2'd0;
     reg [10:0] m1 = 11'd0;              // m + 1: the line below the one shown (vertical smoothing)
     reg        vsel = 1'b0;             // the line has a line below it to blend with
     reg [10:0] yl;                      // output lines still to come after this one
@@ -441,6 +448,8 @@ module pix_layer #(
             end
         end
         if (cx_in == 12'd24) begin
+            // Darken the final repeated output row, including the bottom row of the picture.
+            row_scan <= row_on && !first && (vq != 2'd0 || yl == 11'd0) ? scan_pix : 2'd0;
             vsel <= f_vsm && m != f_hm1;
             if (!row_on)
                 line_ok <= 1'b0;
@@ -692,6 +701,17 @@ module pix_layer #(
         end
     end endgenerate
 
+    function [7:0] scan_channel;
+        input [7:0] channel;
+        input [1:0] strength;
+        begin
+            case (strength)
+            2'd1: scan_channel = channel - (channel >> 2);
+            2'd2: scan_channel = channel >> 1;
+            default: scan_channel = channel;
+            endcase
+        end
+    endfunction
     reg        on6, on7, on8_;
     reg signed [8:0]  d6 [0:2];
     reg signed [18:0] m7 [0:2], p8 [0:2];
@@ -701,7 +721,7 @@ module pix_layer #(
         for (i = 2; i <= 8; i = i + 1) begin vrgb[i] <= vrgb[i-1]; vctl[i] <= vctl[i-1]; end
         // E5
         for (i = 0; i < 3; i = i + 1)
-            d6[i] <= $signed({1'b0, fg888[8*i +: 8]}) - $signed({1'b0, vrgb[5][8*i +: 8]});
+            d6[i] <= $signed({1'b0, scan_channel(fg888[8*i +: 8], row_scan)}) - $signed({1'b0, vrgb[5][8*i +: 8]});
         on6 <= on5;
         // E6, E7
         for (i = 0; i < 3; i = i + 1) begin

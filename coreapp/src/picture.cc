@@ -29,6 +29,7 @@ static uint32_t g_next_poll = 0;
 static bool g_poll_armed = false;
 static bool g_vic_scale = false;                     // T222: the core's picture is the VIC through the gateware's scaler, which has a scale register
 static bool g_avcol = false;                         // T259 D32: the gateware has the A/V colour system: the A/V colour item exists
+static constexpr char SCANLINES_KEY[] = "Scanlines";
 static bool g_av = false;                            // T259 P5: the gateware has the A/V port register: the Analog item exists
 static int g_host_av = -1;                           // the host's A/V mode (boot.cfg video=, its F8 row Analogue out), read at picture_start; -1: not read yet
 static bool g_list_dirty = false;                    // the Picture list was rebuilt outside picture_service (the C128's System Mode): the next picture_service says so
@@ -142,7 +143,9 @@ const char *picture_extend(const CoreDesc *d, CoreDesc *out, Setting *store, con
     if (d->nsettings + extra > SETTINGS_MAX) {
         return "settings: no room for the Picture item the application adds";
     }
+    bool native_scanlines = false;
     for (int i = 0; i < d->nsettings; i++) {
+        native_scanlines |= !strcasecmp(d->settings[i].key, SCANLINES_KEY);
         if (!strcasecmp(d->settings[i].key, PICTURE_KEY) || !strcasecmp(d->settings[i].key, SCALE_KEY) || !strcasecmp(d->settings[i].key, SMOOTH_KEY) ||
             !strcasecmp(d->settings[i].key, FOLLOW_KEY) || !strcasecmp(d->settings[i].key, ANALOG_KEY) || !strcasecmp(d->settings[i].key, AVCOL_KEY)) {
             return "settings: the keys Picture, Analog, A/V colour, Scale, Smoothing and Frame follow belong to the application";
@@ -185,6 +188,13 @@ const char *picture_extend(const CoreDesc *d, CoreDesc *out, Setting *store, con
         menu_base_setting(store[d->nsettings + extra], *crow);
         extra++;
     }
+    if (g_gw && env && env->scanlines && !native_scanlines && d->nsettings + extra < SETTINGS_MAX) {
+        const BaseRow *scanrow = menu_base_row(SCANLINES_OP, SCANLINES_KEY);
+        if (!scanrow || scanrow->nvalues != 3) {
+            return "settings: the base UI TOML has no Scanlines row with three values";
+        }
+        menu_base_setting(store[d->nsettings + extra++], *scanrow);
+    }
     *out = *d;
     out->settings = store;
     out->nsettings = d->nsettings + extra;
@@ -205,6 +215,7 @@ void picture_env_read(PictureEnv *env, int sys)
     env->native = ok ? (uint16_t)(info.native & env->mask) : 0;
     env->edid_id = len > 0 ? picture_edid_id(edid, len) : 0;
     env->gateware = video_gateware_present();
+    env->scanlines = env->gateware && video_gateware_scanlines();
     env->vic_scale = video_gateware_vic_scale();
     env->vic_smooth = video_gateware_vic_smooth();
     env->follow = video_gateware_follow();
@@ -730,6 +741,13 @@ static const ArgSpec avcol_args[] = { ARG_INT("value", 0, VID_AVCOL_COUNT - 1) }
 static const ArgSpec follow_args[] = { ARG_INT("value", 0, 1) };
 static const ArgSpec analog_args[] = { ARG_INT("value", 0, 3) };
 static const ArgSpec scale_args[] = { ARG_INT("value", 0, VID_SCALE_COUNT - 1) };
+static int op_scanlines(CoreCtx *, const OpArgs &a, OpOut &)
+{
+    video_set_scanlines_gateware(a.i(0));
+    return 0;
+}
+
+static const ArgSpec scanlines_args[] = { ARG_INT("value", 0, 2) };
 static const ArgSpec smooth_args[] = { ARG_INT("value", 0, 1) };
 static const ArgSpec picture_args[] = { ARG_INT("value", 0, PIC_DEFAULT_ROWS + PIC_ROWS_MAX - 1) };
 
@@ -752,6 +770,7 @@ void picture_register(OpRegistry &r)
     r.add_op(PICTURE_OP, picture_args, 1, op_picture);
     r.add_op(SCALE_OP, scale_args, 1, op_scale);
     r.add_op(SMOOTH_OP, smooth_args, 1, op_smooth);
+    r.add_op(SCANLINES_OP, scanlines_args, 1, op_scanlines);
     r.add_op(FOLLOW_OP, follow_args, 1, op_follow);
     r.add_op(ANALOG_OP, analog_args, 1, op_analog);
     r.add_op(AVCOL_OP, avcol_args, 1, op_avcol);
@@ -822,9 +841,10 @@ int picture_safe(CoreCtx *c)
         return 0;
     }
     int n = 0;
-    const int idx[3] = { picture_index(c->desc), scale_index(c->desc), smooth_index(c->desc) };
-    const int safe[3] = { 0 /* Default from Host */, VID_SCALE_INTEGER, 0 /* Off */ };
-    for (int k = 0; k < 3; k++) {
+    const int idx[] = { picture_index(c->desc), scale_index(c->desc), smooth_index(c->desc),
+                        index_of_op(c->desc, SCANLINES_OP, SCANLINES_KEY) };
+    const int safe[] = { 0 /* Default from Host */, VID_SCALE_INTEGER, 0 /* Off */, 0 /* Off */ };
+    for (unsigned k = 0; k < sizeof(idx) / sizeof(idx[0]); k++) {
         if (idx[k] >= 0) {
             c->settings->override_value(idx[k], safe[k]);
             n++;
@@ -877,6 +897,10 @@ int picture_start(CoreCtx *c, int sys, int hdmi_now)
     int midx = smooth_index(c->desc);
     if (midx >= 0 && c->settings) {
         smooth_apply(c, c->settings->value(midx));
+    }
+    int scanidx = index_of_op(c->desc, SCANLINES_OP, SCANLINES_KEY);
+    if (g_gw && video_gateware_scanlines()) {
+        video_set_scanlines_gateware(scanidx >= 0 && c->settings ? c->settings->value(scanidx) : 0);
     }
     int aidx = analog_index(c->desc);
     if (aidx >= 0 && c->settings) {

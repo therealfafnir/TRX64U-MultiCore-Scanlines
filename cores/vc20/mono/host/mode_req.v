@@ -18,6 +18,7 @@
 // The connections to the overlay window are the write decode here and the read mux (rhit / rdata over overlay.v's rdata, one clk_sys after
 // addr like overlay.v); overlay.v itself is not touched.
 module mode_req (
+    output reg  [2:0]  scan_cfg = 3'd0, // T306: override and intensity, clk_sys
     input  wire        clk_sys,
     input  wire        we,
     input  wire [14:0] addr,
@@ -51,6 +52,8 @@ module mode_req (
     assign av_mode = av_reg[1:0];
     assign av_std  = av_reg[3:2];
     assign av_col  = av_reg[6:5];
+
+    always @(posedge clk_sys) if (we && addr == 15'h4F0E) scan_cfg <= {1'b1, wdata[1:0]};
 
     // ---- clk50: take, check, hold
     (* ASYNC_REG = "TRUE" *) reg [2:0] tgl_s = 3'b000;
@@ -90,7 +93,7 @@ module mode_req (
         mq_a <= mode_q; mq_b <= mq_a;
         ack_a <= ack_cnt; ack_b <= ack_a;
         ref_a <= refused; ref_b <= ref_a;
-        rhit <= addr[14:4] == 11'h4F0 && addr[3:0] >= 4'd4 && addr[3:0] <= 4'd10;
+        rhit <= (addr[14:4] == 11'h4F0 && addr[3:0] >= 4'd4 && addr[3:0] <= 4'd10) || addr == 15'h4F0E;
         case (addr[3:0])
         4'd4: rdata <= 8'h48;
         4'd5: rdata <= 8'd2;
@@ -98,6 +101,7 @@ module mode_req (
         4'd7: rdata <= {4'd0, mq_b};
         4'd8: rdata <= wr_cnt;
         4'd10: rdata <= {1'b0, av_reg};
+        4'd14: rdata <= {5'b10110, scan_cfg}; // T306: capability signature and readback
         default: rdata <= ack_b;
         endcase
     end

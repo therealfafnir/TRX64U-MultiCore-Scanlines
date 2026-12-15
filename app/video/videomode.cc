@@ -490,6 +490,18 @@ bool video_set_scale_gateware(int scale)
     return video_gw_set_scale_io(&k_gw_io, scale, GW_SCALE_TIMEOUT_MS);
 }
 
+static constexpr uint32_t GW_SCANLINES = 0x4F0E;
+
+bool video_gateware_scanlines(void)
+{
+    return (gw_rd(GW_SCANLINES) & 0xF8) == 0xB0;
+}
+
+void video_set_scanlines_gateware(int value)
+{
+    gw_wr(GW_SCANLINES, value >= 1 && value <= 2 ? value : 0);
+}
+
 bool video_gateware_vic_smooth(void)
 {
     static bool seen = false;                      // as video_gateware_vic_scale: only a yes is kept

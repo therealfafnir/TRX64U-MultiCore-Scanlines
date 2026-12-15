@@ -11,7 +11,7 @@
 //
 // Output: no counters of its own. The picture rides on hdmi_timing.v's counters (t_cx / t_cy / t_de / t_hs / t_vs, the active area
 // from xact0 / yact0): every register of the pixel side changes only when ce is high (one pixel lasts `gear` clocks), so rgb and the
-// counters leave six pixels (six ce) after they came in (T227: three more than before, for the smoothing's blend).
+// counters leave seven pixels (seven ce) after they came in (T227: three more than before, for the smoothing's blend).
 //
 // The window: 400 x 270 VIC pixels from raster (X0, Y0) at 50 Hz; 400 x 240 from (X0, Y0_60) at 60 Hz (T40, 65 x 263: the window runs
 // from line 31 through 262 into 0-7 of the next frame). X0, Y0 and Y0_60 are the ones
@@ -75,6 +75,7 @@ module vic_scaler #(
     output reg         locked = 1'b0,
     input  wire        blank,           // C64 picture black (any clock)
     output reg  [9:0]  x_text,          // calibration: raster x of the first background pixel on line 200 (vclk)
+    input  wire [2:0]  scan_cfg,        // T306: override and intensity, from clk_sys
     input  wire        scan             // T62 G09: darken the last output line of every VIC line (any clock, static)
 );
 `include "scpu_hdmi_modes.vh"
@@ -85,6 +86,11 @@ module vic_scaler #(
 
     (* ASYNC_REG = "TRUE" *) reg [1:0] scan_s = 2'b00;
     always @(posedge clk) scan_s <= {scan_s[0], scan};
+    (* ASYNC_REG = "TRUE" *) reg [2:0] scan_cfg_meta = 3'd0, scan_cfg_pix = 3'd0;
+    always @(posedge clk) begin
+        scan_cfg_meta <= scan_cfg;
+        scan_cfg_pix <= scan_cfg_meta;
+    end
 
     // ---- write side (vclk) ---------------------------------------------------
     (* ram_style = "block" *) reg [3:0] ring [0:32767];
@@ -226,6 +232,33 @@ module vic_scaler #(
     reg [23:0] s4_a;
     (* use_dsp = "yes" *) reg signed [13:0] s5_pr, s5_pg, s5_pb;
     wire [23:0] blend = {s5_pr[11:4], s5_pg[11:4], s5_pb[11:4]};
+    function [7:0] scan_channel;
+        input [7:0] channel;
+        input [1:0] strength;
+        begin
+            case (strength)
+            2'd1: scan_channel = channel - (channel >> 2);
+            2'd2: scan_channel = channel >> 1;
+            default: scan_channel = channel;
+            endcase
+        end
+    endfunction
+    // Register the colour before the attenuation carry chain and keep its raster metadata in step.
+    reg [23:0] output_colour;
+    reg [2:0] output_scan_cfg, output_ctl;
+    reg [11:0] output_h;
+    reg [10:0] output_v;
+    reg output_legacy_scan, output_edge, output_win, output_last;
+    wire [23:0] scan_rgb = {scan_channel(output_colour[23:16], output_scan_cfg[1:0]),
+                            scan_channel(output_colour[15:8], output_scan_cfg[1:0]),
+                            scan_channel(output_colour[7:0], output_scan_cfg[1:0])};
+    reg [23:0] last_rgb;
+    always @* begin
+        case (output_scan_cfg[2])
+        1'b1: last_rgb = scan_rgb;
+        default: last_rgb = output_legacy_scan ? {2'b00, output_colour[23:18], 2'b00, output_colour[15:10], 2'b00, output_colour[7:2]} : output_colour;
+        endcase
+    end
     always @(posedge clk) if (ce) begin
         s1_addr <= {vln[5:0], sx[8:0]};
         s1_num  <= hacc - h_gap;
@@ -264,12 +297,19 @@ module vic_scaler #(
         s5_pb   <= $signed({2'b00, s4_a[7:0],   4'b0000}) + s4_db * $signed({1'b0, s4_f});
         s5_ctl  <= s4_ctl;  s5_h <= s4_h;  s5_v <= s4_v;
         s5_win  <= s4_win;  s5_edge <= s4_edge;  s5_last <= s4_last;
-        rgb     <= s5_edge ? 24'hFFFFFF
-                 : s5_win  ? ((scan_s[1] && s5_last) ? {2'b00, blend[23:18], 2'b00, blend[15:10], 2'b00, blend[7:2]} : blend)
+        output_colour <= blend;
+        output_scan_cfg <= scan_cfg_pix;
+        output_legacy_scan <= scan_s[1];
+        {output_edge, output_win, output_last} <= {s5_edge, s5_win, s5_last};
+        output_ctl <= s5_ctl;
+        output_h <= s5_h;
+        output_v <= s5_v;
+        rgb     <= output_edge ? 24'hFFFFFF
+                 : output_win  ? (output_last ? last_rgb : output_colour)
                  : 24'h000000;
-        {de, hs, vs} <= s5_ctl;
-        cx      <= s5_h;
-        cy      <= s5_v;
+        {de, hs, vs} <= output_ctl;
+        cx      <= output_h;
+        cy      <= output_v;
     end
 
 endmodule

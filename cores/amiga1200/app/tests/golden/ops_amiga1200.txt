@@ -26,6 +26,7 @@ op	analog.apply	value:int:0:3:0:
 op	avcolour.apply	value:int:0:2:0:
 op	scale.apply	value:int:0:2:0:
 op	smooth.apply	value:int:0:1:0:
+op	scanlines.apply	value:int:0:2:0:
 op	follow.apply	value:int:0:1:0:
 op	volume.apply	value:int:0:40:0:
 op	volume.change	value:int:-2:2:0:

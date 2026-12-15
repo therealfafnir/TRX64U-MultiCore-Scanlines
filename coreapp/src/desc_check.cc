@@ -343,7 +343,7 @@ const char *desc_check_with(const CoreDesc *d, const OpRegistry &reg)
             }
         }
         if (!strcasecmp(s.key, PICTURE_KEY) || !strcasecmp(s.key, SCALE_KEY) || !strcasecmp(s.key, SMOOTH_KEY) || !strcasecmp(s.key, FOLLOW_KEY) || !strcasecmp(s.key, ANALOG_KEY) || !strcasecmp(s.key, AVCOL_KEY)) return "settings: the keys Picture, Analog, A/V colour, Scale, Smoothing and Frame follow belong to the application";
-        if (s.apply && (!strcmp(s.apply, PICTURE_OP) || !strcmp(s.apply, SCALE_OP) || !strcmp(s.apply, SMOOTH_OP) || !strcmp(s.apply, FOLLOW_OP) || !strcmp(s.apply, ANALOG_OP) || !strcmp(s.apply, AVCOL_OP))) return "settings: the operations picture.apply, analog.apply, avcolour.apply, scale.apply, smooth.apply and follow.apply belong to the application's own Picture, Analog, Scale, Smoothing and Frame follow rows";
+        if (s.apply && (!strcmp(s.apply, PICTURE_OP) || !strcmp(s.apply, SCALE_OP) || !strcmp(s.apply, SMOOTH_OP) || !strcmp(s.apply, SCANLINES_OP) || !strcmp(s.apply, FOLLOW_OP) || !strcmp(s.apply, ANALOG_OP) || !strcmp(s.apply, AVCOL_OP))) return "settings: the operations picture.apply, analog.apply, avcolour.apply, scale.apply, smooth.apply, scanlines.apply and follow.apply belong to the application's own Picture, Analog, Scale, Smoothing and Frame follow rows";
     }
     for (int i = 0; i < d->ntasks; i++) {
         if (!text(d->tasks[i].label) || !text(d->tasks[i].op)) return "tasks: label and op";

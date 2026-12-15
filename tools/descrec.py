@@ -3454,7 +3454,7 @@ def _bind_problem(ops, what, label, op, binds, file_ok, ask_ok, text_ok):
 
 
 APP_KEYS = ("picture", "analog", "a/v colour", "scale", "smoothing", "frame follow")   # the application's own rows (coreapp/src/desc.h PICTURE_KEY, ANALOG_KEY, SCALE_KEY, SMOOTH_KEY, FOLLOW_KEY)
-APP_OPS = ("picture.apply", "analog.apply", "avcolour.apply", "scale.apply", "smooth.apply", "follow.apply")  # and their operations (picture.h); desc_check.cc refuses the same
+APP_OPS = ("picture.apply", "analog.apply", "avcolour.apply", "scale.apply", "smooth.apply", "follow.apply", "scanlines.apply")  # and their operations (picture.h); desc_check.cc refuses the same
 
 
 def _app_owned(what, key, apply):
@@ -3462,7 +3462,7 @@ def _app_owned(what, key, apply):
     if key.lower() in APP_KEYS:
         raise DescError("%s: the keys Picture, Analog, A/V colour, Scale, Smoothing and Frame follow belong to the application" % what)
     if apply in APP_OPS:
-        raise DescError("%s: the operations picture.apply, analog.apply, avcolour.apply, scale.apply, smooth.apply and follow.apply belong to the application's own Picture, Analog, A/V colour, Scale, Smoothing and Frame follow rows" % what)
+        raise DescError("%s: the operations picture.apply, analog.apply, avcolour.apply, scale.apply, smooth.apply, scanlines.apply and follow.apply belong to the application's own Picture, Analog, A/V colour, Scale, Smoothing and Frame follow rows" % what)
 
 
 def _setting_problem(ops, what, key, apply, nvalues, base):

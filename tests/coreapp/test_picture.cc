@@ -725,8 +725,47 @@ static void set_system_same_family()
     CHECK_EQ(r.st->value(pi), 4);
 }
 
+static int scanline_setting(const CoreDesc &d, const char *op)
+{
+    for (int i = 0; i < d.nsettings; i++) {
+        if (d.settings[i].apply && !strcmp(d.settings[i].apply, op)) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+static void scanline_settings()
+{
+    PictureEnv env = { EDID_ROW_MASK, 0, true, VID_SYS_PAL50 };
+    Rig older(&testcore::desc, 0, "/usb0/cores/scan.cfg", &env);
+    CHECK_EQ(scanline_setting(older.ext, SCANLINES_OP), -1);
+    env.scanlines = true;
+    Rig supported(&testcore::desc, 0, "/usb0/cores/scan.cfg", &env);
+    int i = scanline_setting(supported.ext, SCANLINES_OP);
+    CHECK(i >= 0);
+    CHECK_EQ(supported.st->value(i), 0);
+    CHECK_EQ(supported.ext.settings[i].nvalues, 3);
+    supported.st->set(i, 2);
+    CHECK(supported.st->save());
+    Rig restarted(&testcore::desc, &supported.fs, "/usb0/cores/scan.cfg", &env);
+    CHECK_EQ(restarted.st->value(i), 2);
+    picture_safe(&restarted.c);
+    CHECK_EQ(restarted.st->value(i), 0);
+
+    static const char *const native_values[] = { "Off", "On" };
+    static const Setting native[] = { { "Scanlines", native_values, 2, 0, WHEN_LIVE, "test.native_scan" } };
+    CoreDesc d = testcore::desc;
+    d.settings = native;
+    d.nsettings = 1;
+    Rig custom(&d, 0, "/usb0/cores/native.cfg", &env);
+    CHECK_EQ(scanline_setting(custom.ext, SCANLINES_OP), -1);
+    CHECK_EQ(scanline_setting(custom.ext, "test.native_scan"), 0);
+}
+
 int main()
 {
+    scanline_settings();
     set_system_same_family();
     layout_table();
     fixed_frame();

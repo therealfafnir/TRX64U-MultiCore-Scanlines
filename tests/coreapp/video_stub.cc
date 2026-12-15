@@ -14,6 +14,10 @@ bool video_gateware_vic_scale(void) __attribute__((weak));
 bool video_gateware_vic_scale(void) { return false; }
 bool video_set_scale_gateware(int) __attribute__((weak));
 bool video_set_scale_gateware(int) { return true; }
+bool video_gateware_scanlines(void) __attribute__((weak));
+bool video_gateware_scanlines(void) { return false; }
+void video_set_scanlines_gateware(int) __attribute__((weak));
+void video_set_scanlines_gateware(int) { }
 bool video_gateware_vic_smooth(void) __attribute__((weak));
 bool video_gateware_vic_smooth(void) { return false; }
 bool video_set_smooth_gateware(int) __attribute__((weak));

@@ -12,6 +12,7 @@
 // The operation behind the Picture item (the base contributor registers it, picture_register).
 #define PICTURE_OP "picture.apply"
 #define SCALE_OP   "scale.apply"           // T107 D8
+#define SCANLINES_OP "scanlines.apply"    // T306
 #define SMOOTH_OP  "smooth.apply"          // T164 Q3
 #define FOLLOW_OP  "follow.apply"          // T234
 #define ANALOG_OP  "analog.apply"          // T259 P5 D12
@@ -30,6 +31,7 @@ struct PictureEnv {
     bool av;                  // T259 P5: the gateware has the A/V port register (video_gateware_av(), 0x4F0A): every core gets the item Analog. Last, as follow
     bool av_col;              // T259 D32: the gateware also has the A/V colour system setting (video_gateware_av_colour(), 0x4F0A b6:5): the item A/V colour follows Analog. Last, as follow
     uint32_t edid_id;         // T288 D5: picture_edid_id of the EDID bytes read, 0: none. Last, as follow: the initialisers of the tests leave it 0
+    bool scanlines;    // T306: shared HDMI scanline register present
 };
 
 // out = *d with the Picture item after d's own settings; for every frame-buffer core on a host whose gateware scales (env->gateware), Scale and
@@ -77,8 +79,8 @@ int picture_start(CoreCtx *c, int sys, int hdmi_now);
 int picture_safe(CoreCtx *c);
 
 // T140 D24: the System Mode (0 PAL, 1 NTSC, 2 PAL-60, 3 NTSC-50, the order of t_video_mode) of a core whose clock follows it: the HDMI mode stays, the
-// host's PLL and scan registers go to `sys` through the same call a change of the Picture makes, video_current and the Video follow. The caller writes the
-// core's own format bits (CoreIo::video_format) after it. No change, no call.
+// host's PLL and scan registers go to `sys` through the same call a change of the Picture makes, video_current and the Video follow. On a family-locked VIC path,
+// write CoreIo::video_format first so the requested row can come up. No change, no call.
 void picture_set_system(CoreCtx *c, int sys);
 
 void picture_register(OpRegistry &r);       // Picture, Scale and Smoothing

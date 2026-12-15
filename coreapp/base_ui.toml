@@ -92,6 +92,13 @@ group = "video"
 order = 30
 
 [[place]]
+op = "scanlines.apply"
+key = "Scanlines"
+route = "video"
+group = "video"
+order = 35
+
+[[place]]
 op = "follow.apply"
 key = "Frame follow"
 route = "video"
@@ -226,6 +233,12 @@ key = "Smoothing"
 values = ["Off", "On"]
 default = "Off"
 apply = "smooth.apply"
+
+[[core_setting]]
+key = "Scanlines"
+values = ["Off", "Soft", "Medium"]
+default = "Off"
+apply = "scanlines.apply"
 
 [[core_setting]]
 key = "Frame follow"

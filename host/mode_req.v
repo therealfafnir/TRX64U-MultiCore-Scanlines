@@ -37,6 +37,7 @@ module mode_req (
     input  wire [3:0]  mode_q,              // hdmi_timing.mode_q (clk_pix)
     output wire [1:0]  av_mode,             // clk_sys: A/V port mode (0 off, 1 RGB, 2 S-Video, 3 off)
     output wire [1:0]  av_col,              // clk_sys: A/V colour system (T259 D32: 0 Auto, 1 NTSC, 2 PAL, 3 as 0; b6:5 of 0x4F0A)
+    output reg  [2:0]  scan_cfg = 3'd0,    // T306: override, intensity[1:0], clk_sys
     output wire [1:0]  av_std               // clk_sys: A/V standard (0 follow the core, 1 = 50 Hz, 2 = 60 Hz)
 );
 `include "hdmi_modes.vh"
@@ -48,6 +49,7 @@ module mode_req (
         if (we && addr == 15'h4F00) begin req_val <= wdata; req_tgl <= ~req_tgl; wr_cnt <= wr_cnt + 8'd1; end
     reg  [6:0] av_reg = 7'b0000001;       // T265 D9: RGB on at power-on; b6:5 the colour system (T259 D32); b4 is not kept
     always @(posedge clk_sys) if (we && addr == 15'h4F0A) av_reg <= {wdata[6:5], 1'b0, wdata[3:0]};
+    always @(posedge clk_sys) if (we && addr == 15'h4F0E) scan_cfg <= {1'b1, wdata[1:0]};
     assign av_mode = av_reg[1:0];
     assign av_std  = av_reg[3:2];
     assign av_col  = av_reg[6:5];
@@ -90,7 +92,7 @@ module mode_req (
         mq_a <= mode_q; mq_b <= mq_a;
         ack_a <= ack_cnt; ack_b <= ack_a;
         ref_a <= refused; ref_b <= ref_a;
-        rhit <= addr[14:4] == 11'h4F0 && addr[3:0] >= 4'd4 && addr[3:0] <= 4'd10;
+        rhit <= addr[14:4] == 11'h4F0 && ((addr[3:0] >= 4'd4 && addr[3:0] <= 4'd10) || addr[3:0] == 4'd14);
         case (addr[3:0])
         4'd4: rdata <= 8'h48;
         4'd5: rdata <= 8'd2;
@@ -98,6 +100,7 @@ module mode_req (
         4'd7: rdata <= {4'd0, mq_b};
         4'd8: rdata <= wr_cnt;
         4'd10: rdata <= {1'b0, av_reg};
+        4'd14: rdata <= {5'b10110, scan_cfg}; // T306: capability signature and readback
         default: rdata <= ack_b;
         endcase
     end

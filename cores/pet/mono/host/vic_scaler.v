@@ -30,7 +30,7 @@
 // t_vs, active area from xact0 / yact0, 1920 x 1080 rows only; `en` is the row being one of them). The frame lock becomes the `align`
 // pulse to hdmi_timing (once per lock, cleared by rst / relock / !en): the timing restarts at the origin of its active area on the VIC's
 // line ALIGN, as `frame_seen && !locked` did here. The VIC line of the window follows from the line counter (ln / acc advance in the first
-// clock of every new t_cy, three clocks of hold after an align because t_cy jumps). Output: rgb and the counters three clocks later.
+// clock of every new t_cy, three clocks of hold after an align because t_cy jumps). Output: rgb and the counters four clocks later.
 // EXT = 0 (default) is the module as it was, for the large cores' tops until they take hdmi_out.v (WP18).
 module vic_scaler #(
     parameter       EXT   = 1'b0,
@@ -59,6 +59,7 @@ module vic_scaler #(
     input  wire        blank,           // C64 picture black (any clock)
     output reg  [9:0]  x_text,          // calibration: raster x of the first background pixel on line 200 (vclk)
     input  wire        v60,             // 65 x 263 VIC (any clock; changes only around a reset of clk's side)
+    input  wire [2:0]  scan_cfg,        // T306: override and intensity, from clk_sys
     input  wire        scan,            // T62 G09: darken the last output line of every VIC line (any clock, static)
     input  wire        relock,          // T79.1: lock to the VIC's frame again at its next frame (clk, one clock); the
                                         // output timing runs on meanwhile, so the screen keeps its signal
@@ -73,6 +74,11 @@ module vic_scaler #(
 );
     (* ASYNC_REG = "TRUE" *) reg [1:0] scan_s = 2'b00;
     always @(posedge clk) scan_s <= {scan_s[0], scan};
+    (* ASYNC_REG = "TRUE" *) reg [2:0] scan_cfg_meta = 3'd0, scan_cfg_pix = 3'd0;
+    always @(posedge clk) begin
+        scan_cfg_meta <= scan_cfg;
+        scan_cfg_pix <= scan_cfg_meta;
+    end
     (* ASYNC_REG = "TRUE" *) reg [1:0] v60_vs = 2'b00, v60_s = 2'b00;
     always @(posedge vclk) v60_vs <= {v60_vs[0], v60};
     always @(posedge clk)  v60_s  <= {v60_s[0], v60};
@@ -210,6 +216,33 @@ module vic_scaler #(
     reg [3:0]  s2_col;
     // the C64 palette (T59): pal_ram.v, Colodore until the app writes C64_PALETTE
     wire [23:0] pal_rgb;
+    function [7:0] scan_channel;
+        input [7:0] channel;
+        input [1:0] strength;
+        begin
+            case (strength)
+            2'd1: scan_channel = channel - (channel >> 2);
+            2'd2: scan_channel = channel >> 1;
+            default: scan_channel = channel;
+            endcase
+        end
+    endfunction
+    // Register the colour before the attenuation carry chain and keep its raster metadata in step.
+    reg [23:0] output_colour;
+    reg [2:0] output_scan_cfg, output_ctl;
+    reg [11:0] output_h;
+    reg [10:0] output_v;
+    reg output_legacy_scan, output_edge, output_win, output_last;
+    wire [23:0] scan_rgb = {scan_channel(output_colour[23:16], output_scan_cfg[1:0]),
+                            scan_channel(output_colour[15:8], output_scan_cfg[1:0]),
+                            scan_channel(output_colour[7:0], output_scan_cfg[1:0])};
+    reg [23:0] last_rgb;
+    always @* begin
+        case (output_scan_cfg[2])
+        1'b1: last_rgb = scan_rgb;
+        default: last_rgb = output_legacy_scan ? {2'b00, output_colour[23:18], 2'b00, output_colour[15:10], 2'b00, output_colour[7:2]} : output_colour;
+        endcase
+    end
     pal_ram pal (.clk_w(pal_clk), .we(pal_we), .addr(pal_addr), .wdata(pal_wdata), .idx(s2_col), .rgb(pal_rgb));
     always @(posedge clk) begin
         s1_addr <= {sy[5:0], sx[8:0]};
@@ -226,12 +259,19 @@ module vic_scaler #(
         s2_v    <= s1_v;
         s2_win  <= s1_win;
         s2_edge <= s1_edge;
-        rgb     <= s2_edge ? 24'hFFFFFF
-                 : s2_win  ? ((scan_s[1] && s2_last) ? {2'b00, pal_rgb[23:18], 2'b00, pal_rgb[15:10], 2'b00, pal_rgb[7:2]} : pal_rgb)
+        output_colour <= pal_rgb;
+        output_scan_cfg <= scan_cfg_pix;
+        output_legacy_scan <= scan_s[1];
+        {output_edge, output_win, output_last} <= {s2_edge, s2_win, s2_last};
+        output_ctl <= s2_ctl;
+        output_h <= s2_h;
+        output_v <= s2_v;
+        rgb     <= output_edge ? 24'hFFFFFF
+                 : output_win  ? (output_last ? last_rgb : output_colour)
                  : 24'h000000;
-        {de, hs, vs} <= s2_ctl;
-        cx      <= s2_h;
-        cy      <= s2_v;
+        {de, hs, vs} <= output_ctl;
+        cx      <= output_h;
+        cy      <= output_v;
     end
 
 endmodule
