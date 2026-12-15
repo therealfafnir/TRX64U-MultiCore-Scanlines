@@ -1,4 +1,4 @@
-# TRX64U MultiCore Scanlines ? EXPERIMENTAL
+# TRX64U MultiCore Scanlines (EXPERIMENTAL)
 
 > [!WARNING]
 > **Known issue: some scanlines look wrong.** We are still checking the HDMI output across cores and video modes. Visual fixes are planned. If the effect looks wrong on your display, set **Scanlines** to **Off**.
@@ -7,13 +7,13 @@ This fork of [TRX64U MultiCore](https://github.com/Jondalar/TRX64U-MultiCore) ad
 
 ## Try it on your display
 
-Open **F5 ? Video ? Scanlines** in a supported core. Start with **Off** to see the original picture, then switch to **Soft** or **Medium** to compare the effect on the same scene. The Apple IIe keeps its own **Off / On** control.
+Open **F5 &rarr; Video &rarr; Scanlines** in a supported core. Start with **Off** to see the original picture, then switch to **Soft** or **Medium** to compare the effect on the same scene. The Apple IIe keeps its own **Off / On** control.
 
 The fork also includes a SuperCPU fix for switching between PAL and NTSC at 1080p. We verified the switch on hardware. Visual checks of the scanline effect are still in progress.
 
 If you spot a problem, please note the core, PAL or NTSC, HDMI resolution, scaling mode and scanline setting. A photo of the same scene with scanlines on and off helps us compare the results.
 
-[Video settings](docs/manual/11-cores.md) ? [Scanline design](docs/specs/T306-hdmi-scanlines.md) ? [Upstream releases](https://github.com/Jondalar/TRX64U-MultiCore/releases)
+[Video settings](docs/manual/11-cores.md) | [Scanline design](docs/specs/T306-hdmi-scanlines.md) | [Upstream releases](https://github.com/Jondalar/TRX64U-MultiCore/releases)
 
 ---
 
