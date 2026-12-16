@@ -1,0 +1,32 @@
+# T299 P10: the tour of the core folders, in the real File Browser. One file per tour (D13): a copy in /Flash/trx/tours/folders.toml replaces it.
+# Keys of a coach step: goto (the view the step brings up), anchor (the element it marks), wait (do: the intents that end it), allow (the intents
+# that pass), hint (do: the line when another key is pressed). The step's title is the tour's when it has none.
+
+title = "Core folders"
+
+[[step]]
+type = "mark"
+goto = "browse:$cores"
+anchor = "row:$core"
+text = [
+  "Each core has its .cor file here and a folder with the same name.",
+  "The setup's folder page makes the folders a core lacks.",
+]
+
+[[step]]
+type = "mark"
+goto = "browse:$core"
+anchor = "row:roms"
+text = ["roms/ holds the ROM files of this core. A missing file is named on F8 > Cores and ROMs."]
+
+[[step]]
+type = "mark"
+goto = "browse:$core"
+anchor = "row:saves"
+text = ["saves/ holds its saves and snapshots."]
+
+[[step]]
+type = "mark"
+goto = "browse:$core"
+anchor = "row:configs"
+text = ["configs/ holds the configs you save in the core's menu. The core writes its settings file itself."]

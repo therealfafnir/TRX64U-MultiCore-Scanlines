@@ -38,6 +38,8 @@ static const BaseRow g_base_row[] = {
     { "Hotkey reset", "Reset", g_base_values_12, 66, 0, 0, 0, "hotkeys.apply", 0, "hotkeys.keys" },
     { "Hotkey swap joystick", "Swap joystick ports", g_base_values_12, 66, 0, 0, 0, "hotkeys.apply", 0, "hotkeys.keys" },
     { "Hotkey picture mode", "Picture mode", g_base_values_12, 66, 0, 0, 0, "hotkeys.apply", 0, "hotkeys.keys" },
+    { "Hotkey power cycle", "Power cycle", g_base_values_12, 66, 0, 0, 0, "hotkeys.apply", 0, "hotkeys.keys" },
+    { "Hotkey power off", "Power off", g_base_values_12, 66, 0, 0, 0, "hotkeys.apply", 0, "hotkeys.keys" },
     { "Joystick Input", "Joystick input", g_base_values_13, 6, 0, 0, 0, "base.joystick", 0, 0 },
     { "Mouse Mode", "Mouse as", g_base_values_14, 3, 0, 0, 0, "base.mouse_mode", 0, 0 },
     { "Mouse Sensitivity", "Mouse sensitivity", g_base_values_15, 16, 7, 1, 0, "base.mouse_sens", "set.Mouse_Mode==Cursor keys", 0 },
@@ -45,4 +47,4 @@ static const BaseRow g_base_row[] = {
     { "Mouse Wheel Sensitivity", "Mouse wheel sensitivity", g_base_values_15, 16, 7, 1, 0, "base.wheel_sens", 0, 0 },
     { "Mouse Wheel Direction", "Mouse wheel direction", g_base_values_17, 2, 0, 0, 0, "base.wheel_dir", 0, 0 },
 };
-static const int g_base_nrows = 26;
+static const int g_base_nrows = 28;

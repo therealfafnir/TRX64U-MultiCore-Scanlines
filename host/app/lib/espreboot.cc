@@ -12,6 +12,13 @@ static void reboot_task(void *)
     vTaskDelete(NULL);
 }
 
+// the same for wifi_machine_off(): its transmit waits for an answer that never comes either
+static void off_task(void *)
+{
+    wifi_machine_off();
+    vTaskDelete(NULL);
+}
+
 bool esp_power_cycle(const char **why)
 {
     uint16_t major, minor;
@@ -22,6 +29,21 @@ bool esp_power_cycle(const char **why)
     }
     if (xTaskCreate(reboot_task, "esp reboot", 2 * configMINIMAL_STACK_SIZE, NULL, tskIDLE_PRIORITY + 2, NULL) != pdPASS) {
         *why = "the power cycle could not be sent to the control module";
+        return false;
+    }
+    return true;
+}
+
+bool esp_power_off(const char **why)
+{
+    uint16_t major, minor;
+    char name[34];
+    if (wifi_detect(&major, &minor, name, sizeof(name)) != pdTRUE) {
+        *why = "the ESP32 control module did not answer";
+        return false;
+    }
+    if (xTaskCreate(off_task, "esp off", 2 * configMINIMAL_STACK_SIZE, NULL, tskIDLE_PRIORITY + 2, NULL) != pdPASS) {
+        *why = "the power off could not be sent to the control module";
         return false;
     }
     return true;

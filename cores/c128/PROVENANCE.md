@@ -54,7 +54,9 @@ Not taken: `vdc_peek.vhd` (the MEGA65's HyperRAM/REST window), their `vdcram.v` 
 - `vicii_kawari_c128.v` (T257 fault 4): copy of `vendor/icepi/vicii_kawari.v` (GPL-3.0-or-later), module `vicii_kawari_c128`, with the input `fast` passed to the VIC;
   the build reads it in place of the original (`core_sources.tcl`, `sim/build_machine.sh`).
 - `c64_bus_arbiter_c128.v`, `c64_pla_c128.v`, `cpu6510_c128.v`: copies of `vendor/icepi/c64_bus_arbiter.v`, `c64_pla.v`, `cpu6510.v` (GPL-3.0-or-later) with the
-  C128 map, the 2 MHz bus cycles, the 8502's port bit 6.
+  C128 map, the 2 MHz bus cycles, the 8502's port bit 6. T306 (#335): a write of the 8502 to `$0000`/`$0001` leaves the VIC-II's phi1 byte in RAM
+  (`cpu_port_wr` from `c64_top_c128.v`; the arbiter does not drive the bus with the CPU's byte, `ram_din = cpu_port_wr ? last_bus : cpu_dout`), taken 1:1 from
+  TRX64-Ultimate-Kawari commit 8012854b3 (its issue 1, as TRX64-Ultimate PR #30); here `cpu_port_wr` also leaves out the Z80's cycles.
 - `c64_top_c128.v`, `c64_core_c128.v`, `c64_mem_c128.v`, `layer2_c128.v`: copies of the `cores/c64u` files, cut down and extended.
 - `mono/c128_avout.v` (T140, T259 P5): ours. The words come from `cores/common/av_port.v` and `av_guard.v` (T259 P5, ours, written from the standards);
   the T140 encoder `mono/c128_yc.v` (derived from `vendor/mister/yc_out.sv`, GPL-2.0-or-later) and `mono/c128_avpins.v` are gone with it.

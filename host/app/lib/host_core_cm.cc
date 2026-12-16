@@ -165,7 +165,7 @@ void hc_cm_pos(char *out, int cap, int top, int rows)
             last = total;
         }
     }
-    if (!total || !first) {
+    if (!total || !first || (first == 1 && last == total)) {      // T299 item 7: the position only where the list does not fit its window ("1-1 of 1" says nothing)
         snprintf(out, cap, "%s", "");
     } else {
         snprintf(out, cap, "%d-%d of %d", first, last, total);

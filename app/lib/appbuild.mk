@@ -1,10 +1,11 @@
 # The app of one core, linked from the SDK package (T239.3 D31, P3-2). Run by `python3 tools/app_build.py build` (never by hand): the working directory is the build's
 # output directory, which holds what the tool generated from the core's TOML A and TOML B:
 #   build.mk       SDK, SIZED_SRCS (the sources of the package's base/ that depend on the core), SRC_DIRS (the core's own source directories), LIB_SRCS (the sources of the
-#                  libraries its TOML B names), OWN_SRCS ([app] sources), BASE_SOURCES ([app] base_sources), CORE_DESC ([app] desc, empty for a core described by its record), OWN_START (1: [app] start = "own", the app brings its ultimate_main and the base's start coreapp.cc is not linked, T239.6 D11.1), BLOBS ([app] blobs)
+#                  libraries its TOML B names), OWN_SRCS ([app] sources), BASE_SOURCES ([app] base_sources), CORE_DESC ([app] desc, empty for a core described by its record), OWN_START (1: [app] start = "own", the app brings its ultimate_main and the base's start coreapp.cc is not linked, T239.6 D11.1), BLOBS ([app] blobs), APP_RECORD (1: [app] record, T239.6 S1)
 #   appsizes.h     the maxima of its [sizes] table                       drv/drvtab.h, drv/drvtab.c   the driver table of its TOML A
 #   drv/basetab.h  the base blocks of its TOML A (descrec.cc refuses a [[window]] that covers one)
 #   lib/libtab_table.cc  the library table of its TOML B                 io.ld        the I/O addresses of its TOML A as linker symbols
+#   rec/apprec.c   the record [app] record names (a host-kind app, T239.6 S1): app_record[], app_record_n
 # What the package holds, beside this file (mk/):
 #   base/src/<repository path>/  the sources that depend on the core, and the sources of the shared libraries     base/inc/<repository directory>/  the headers of the build's include path
 #   base/SIZED.txt, base/incdirs.txt, base/linker.x     lib/libtrxbase.a, liblwip.a, liblvgl.a, crt0.o, port_asm.o   (the objects of every source that depends on nothing the core decides)
@@ -30,7 +31,7 @@ vpath %.c  $(SRC_DIRS) $(BASE_DIRS)
 vpath %.app $(SRC_DIRS)
 
 OBJ_NAMES    = $(sort $(notdir $(basename $(BASE_SRCS))) $(basename $(LIB_SRCS)) $(basename $(OWN_SRCS)) libtab_table)
-OBJS         = $(addprefix obj/,$(addsuffix .o,$(OBJ_NAMES))) obj/drvtab.o $(addprefix obj/,$(BLOBS:.app=.ao))
+OBJS         = $(addprefix obj/,$(addsuffix .o,$(OBJ_NAMES))) obj/drvtab.o $(addprefix obj/,$(BLOBS:.app=.ao)) $(if $(APP_RECORD),obj/apprec.o)
 APPS         = app.elf app.bin
 
 all: $(APPS)
@@ -61,6 +62,8 @@ obj/%.ao: %.app | obj
 obj/libtab_table.o: lib/libtab_table.cc | obj
 	@$(CPP) $(CPPOPT) $(PATH_INC) -MMD -MP -c -o $@ $<
 obj/drvtab.o: drv/drvtab.c | obj
+	@$(CC) $(COPTIONS) $(PATH_INC) -MMD -MP -c -o $@ $<
+obj/apprec.o: rec/apprec.c | obj
 	@$(CC) $(COPTIONS) $(PATH_INC) -MMD -MP -c -o $@ $<
 
 # the core table holds the one core of this app; [app] desc names its descriptor symbol. A core that

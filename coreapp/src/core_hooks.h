@@ -22,6 +22,11 @@
 extern "C" {
 #endif
 
+// T312, base 4.2: slot_mount's answer "one chunk is loaded, call me again" (only while ctx.job_step() is true, and only from a library whose table sets slot_steps).
+// The ASCII of "MORE": no error code of a library is this number by accident (a failure is 1, -1 or a negative OPE_* code), and the base takes it as a failure when it
+// did not step the call (hookhost.cc s_mount).
+#define SLOT_MORE 0x4D4F5245
+
 typedef struct CoreHooks {
     uint32_t size;
     // ---- the hooks of the descriptor today, same meaning (desc.h) ------------------------------------------------------------------------------------------------
@@ -61,8 +66,17 @@ typedef struct CoreHooks {
     // `slot` is the position of the name in the [mount] list of the core's API TOML; the base calls these for "Persist medium mounts", the media sets, ctx.media_source and
     // the menu's slot rows. The meaning is MountSlots': a spec is the words the file uses for what is in the slot ("ro /usb0/x.d64"), and a path in it starts with '/'.
     //   - slot_spec writes the spec of what is in the slot to buf, terminated, and returns its length; 0 when the slot is empty; -1 when it does not fit in n - 1 bytes.
+    //     Base 4.2 (T312): a load in steps that is half in (slot_mount answered SLOT_MORE, or the operation of a file action's job answered `more`) is no medium yet:
+    //     0 until its last chunk is in. The base stores what slot_spec answers (Persist medium mounts, config.save) and takes a filled program slot for a program to
+    //     start (needs_program); it reads the slot after the last chunk, but a write from another door can come between two chunks.
     //   - slot_mount mounts `spec`, replacing what is there (the old medium is written back and let go first): 0, or non-zero and the reason; a slot that cannot take
-    //     the medium keeps what it held.
+    //     the medium keeps what it held. Base 4.2 (T312), for a table that sets slot_steps (below): while ctx.job_step() is true the base steps the load (the restore
+    //     at the start with its boot screen, a config the menu loads as its job): the call may load one chunk, report ctx.job_progress(pct, path) and answer SLOT_MORE;
+    //     the base then calls again with the same slot and spec. When ctx.job_cancelled() is true the call lets go of the partial load, leaves the slot empty and
+    //     answers 0. The base also calls it with job_step() and job_cancelled() both true, where nothing is shown, to cancel a config load that waits for the menu's
+    //     next call (the menu closed, the job ended, another load comes): from the write-back pass (writeback.poll), config.save, config.load and config.load_job.
+    //     With job_step() false it loads in one call. A base 4.1 never sets job_step() here and takes every non-zero answer as a failure: a library that runs
+    //     there answers SLOT_MORE only when api->abi_minor >= 2.
     //   - slot_eject empties the slot after the write-back: 0, or non-zero and the reason (the medium stays).
     // While ctx.state has CTX_MEDIA_RESTORING the base mounts what a start or a media set stores: the machine is held and the base releases it later, so slot_mount
     // neither resets nor releases it.
@@ -82,6 +96,10 @@ typedef struct CoreHooks {
     // the key colour without one): a library paints its own bar as elements.
     // Task: the application's main loop, which draws the menu; the core lock is not held (see menu_closed). It does not block for long: the screen waits for it.
     void (*menu_video)(int behind);
+    // ---- new in 4.2 (T312) -----------------------------------------------------------------------------------------------------------------------------------------
+    // slot_steps: non-zero says that slot_mount loads in steps (SLOT_MORE above). The base sets ctx.job_step() inside slot_mount only for a table that reaches this member
+    // and sets it: a library built against base 4.1 or earlier (its table ends before it) or one that leaves it 0 never sees job_step() true there and loads in one call.
+    uint32_t slot_steps;
 } CoreHooks;
 
 #ifdef __cplusplus

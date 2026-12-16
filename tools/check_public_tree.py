@@ -66,16 +66,18 @@ _TEXT_ALLOW = (
     ("example addresses typed into the unit tests, the renderers and the specs of the network screens and the FTP client", _ADDR, (
         "host/app/lib/hostui.cc", "host-app/software/hostapp/hostui.cc", "tests/coreapp/render/render.cc", "tests/coreapp/test_ftp.cc", "tests/coreapp/test_hostwifi.cc",
         "tests/coreapp/test_wifistate.cc", "tests/hostapp/render/render.cc", "tests/hostapp/test_hostwifi.cc", "tests/hostapp/test_nettransport.cc",
-        "tests/hostapp/test_report.cc", "tests/hostapp/test_webnet.cc", "tests/hostapp/test_webui.cc", "docs/specs/done/T186-ftp-client-fixes.md")),
+        "tests/hostapp/test_report.cc", "tests/hostapp/test_webnet.cc", "tests/hostapp/test_webui.cc", "docs/specs/done/T186-ftp-client-fixes.md",
+        "tests/hostapp/emu/ab_emu.walk")),
     ("QEMU/SLIRP guest and gateway addresses (10.0.2.x) of the emulator and the simulation", _ADDR, (
-        "docs/specs/done/T164-host-package-2.md", "docs/ui/trx64u-row-audit-2026-11-18.md", "tests/hostapp/emu/parity_walk.py", "host/sim/tb_udp_audio.v")),
+        "docs/specs/done/T164-host-package-2.md", "docs/ui/trx64u-row-audit-2026-11-18.md", "tests/hostapp/emu/parity_walk.py", "host/sim/tb_udp_audio.v",
+        "tests/hostapp/ab_emu.sh", "tests/hostapp/emu/ab_emu.py")),
     ("link-local and mDNS constants and examples of the lwIP sources", _ADDR, (
         "vendor/gideon/software/lwip/src/apps/mdns/mdns_domain.c", "vendor/gideon/software/lwip/src/core/ipv4/autoip.c",
         "vendor/gideon/software/lwip/src/include/lwip/prot/autoip.h")),
     ("a struct member or variable (in.local, x.local, r.box) that has the shape of a host name", "internal host", (
         "coreapp/src/uiapp.cc", "host/app/lib/hostdomain.cc", "host/app/lib/hostui.cc",
         "host-app/software/hostapp/hostdomain.cc", "host-app/software/hostapp/hostui.cc", "tests/uicore/test_uicore.cc",
-        "uicore/uic_net.cc", "uicore/uic_svc.cc")),
+        "uicore/uic_net.cc", "uicore/uic_svc.cc", "app/view/trxlogorow.h", "tests/hostapp/emu/ab_emu.py")),
     ("host names of an example URL in a unit test (nas.local; the core copies of test_corereport.cc, T239 D17) and of the lwIP sources (hostname.local, msg.ad.local)", "internal host", (
         "tests/coreapp/test_corereport.cc", "cores/amiga/app/tests/test_corereport.cc", "cores/apple2/app/tests/test_corereport.cc",
         "tests/coreapp/test_ftp.cc", "vendor/gideon/software/lwip/src/apps/mdns/mdns_out.c",

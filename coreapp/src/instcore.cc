@@ -68,3 +68,33 @@ int core_files_install(CoreCtx *c)
     c->fs->close(f);
     return w;
 }
+
+int core_file_from_cor(CoreCtx *c, const char *rel, uint8_t *buf, uint32_t cap)
+{
+    size_t n = strlen(c->cor_path);
+    if (n <= 4 || strcasecmp(c->cor_path + n - 4, ".cor") || !c->fs) {
+        return -1;
+    }
+    CoreFile *f = c->fs->open(c->cor_path, false);
+    if (!f) {
+        return -1;
+    }
+    FileSrc src(f);
+    CorInfo ci;
+    int got = -1;
+    cor_host_key = c->host_key;
+    cor_result_t r = cor_probe(src, ci);
+    if ((r == COR_OK || r == COR_ERR_LARGE) && (!c->desc || !c->desc->cor_name || strcasecmp(ci.name, c->desc->cor_name) == 0) && ci.size[COR_PART_FILES]) {
+        const uint32_t rn = ci.size[COR_PART_FILES];
+        uint8_t *rec = rn <= 4 * INST_FILE_MAX ? new uint8_t[rn] : 0;
+        if (rec && cor_read_part(src, ci, COR_PART_FILES, rec, 0, 0, true) == COR_OK) {
+            MemSrc mem(rec, rn);
+            got = instfiles_find(mem, 0, rn, rel, buf, cap);
+        } else {
+            got = -2;
+        }
+        delete[] rec;
+    }
+    c->fs->close(f);
+    return got;
+}

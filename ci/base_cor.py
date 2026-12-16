@@ -8,6 +8,8 @@
       Prints one line per core it took. A core the base's package does not have is not written: the dispatcher starts its lane (D24, Alex:
       "a base run without a package: that core is built after all"). No base, no run with a package, an API error: nothing is written, rc 0.
   env: GH_TOKEN (actions: read), GITHUB_REPOSITORY, GITHUB_API_URL (default https://api.github.com)
+  The API calls (api, download) and green_runs (T300 D6: the runs of this repository that tested a tree green, with their marker artifact) serve
+  ci/dispatch.py and ci/apptests_cache.py too.
 """
 import io
 import json
@@ -44,6 +46,35 @@ def download(url, token):
             raise OSError("a redirect without a Location")
     with urllib.request.urlopen(loc, timeout=600) as r:
         return r.read()
+
+
+GREEN = "green-tree-"      # T300 D6: the artifact the matrix job green leaves on a run whose lint, key tests and apptests were green, by its tree
+
+
+GREEN_EVENTS = ("push", "workflow_dispatch")     # T300 D6: the runs of this repository that run the matrix (pipeline.yml; a pull request only from a fork)
+
+
+def green_runs(get, tree, repo):
+    """T300 D6: (run, artifact) of the runs that left the artifact green-tree-<tree>, newest first (get: GitHub's API below /repos/<repo>/). The repository's
+    artifacts by name, any branch (not the actions cache, which a run restores only from its own branch or main). A marker counts only when GitHub's own record
+    of its run has this tree (head_commit.tree_id: a run cannot stand for a tree it did not check out), the run ran in <repo> (head_repository.full_name), ran the
+    workflow file pipeline.yml and was a push or a dispatch (GREEN_EVENTS, as ci/plan.sh pick_base): a fork's pull-request run runs the fork's workflow files,
+    so its marker proves nothing, and a pull request from a branch of this repository never runs the matrix (pipeline.yml, job matrix). The run of this job
+    (GITHUB_RUN_ID) never counts: "Re-run all jobs" of the run that left the marker tests again. Raises what get raises."""
+    if not tree or not repo:
+        return
+    me = int(os.environ.get("GITHUB_RUN_ID") or 0)
+    seen = set()
+    arts = get("actions/artifacts?name=%s%s&per_page=100" % (GREEN, tree)).get("artifacts", [])
+    for a in sorted(arts, key=lambda a: a.get("created_at", ""), reverse=True):
+        rid = (a.get("workflow_run") or {}).get("id")
+        if a.get("expired") or a.get("name") != GREEN + tree or not rid or rid in seen or rid == me:
+            continue
+        seen.add(rid)
+        run = get("actions/runs/%d" % rid)
+        if ((run.get("head_commit") or {}).get("tree_id") == tree and ((run.get("head_repository") or {}).get("full_name") or "").lower() == repo.lower()
+                and os.path.basename((run.get("path") or "").split("@")[0]) == "pipeline.yml" and run.get("event") in GREEN_EVENTS):
+            yield run, a
 
 
 def main(argv):

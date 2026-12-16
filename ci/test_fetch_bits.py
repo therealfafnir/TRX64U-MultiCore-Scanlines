@@ -77,13 +77,34 @@ class FetchTest(unittest.TestCase):
 
     def fetch(self, target=None, ok=True, names_only=False):
         env = {"PATH": os.environ["PATH"], "CI_BIT_CACHE": self.cache, "CI_HANDOFF": self.hand, "FETCH_KEYS": os.path.join(self.tmp, "keys"), "MC_BUILDS_REPO": self.gh.repo, "BUILDS_API": self.gh.base,
-               "FETCH_FILLERS": "zx_next"}
+               "FETCH_FILLERS": "zx_next", "FETCH_RETRY_WAIT": "0"}
         r = subprocess.run([os.path.join(HERE, "fetch_bits.sh")] + (["--names"] if names_only else []) + ([target] if target else []), env=env, capture_output=True, text=True)
         self.assertEqual(r.returncode == 0, ok, r.stdout + r.stderr)
         return r
 
     def entries(self):
         return sorted(n for n in os.listdir(self.cache) if not n.startswith(".")) if os.path.isdir(self.cache) else []
+
+    def test_download_5xx_tried_again(self):
+        # 2026-12-14, run 49245668501: GitHub answered an asset download with 504 three times within 12 s and the run ended (T239.5 D25)
+        self.gh.fail_downloads = 3
+        r = self.fetch()
+        self.assertIn("HTTP 504; try 2 of 6", r.stderr)
+        self.assertEqual(self.gh.fail_downloads, 0)
+        self.assertEqual(self.entries(), sorted(self.names))
+
+    def test_download_short_read_tried_again(self):
+        # a clean close before Content-Length gives read() == b"" and no error: it counts as broken off (review 12-14)
+        self.gh.short_downloads = 2
+        r = self.fetch()
+        self.assertIn("bytes; try 2 of 6", r.stderr)
+        self.assertEqual(self.gh.short_downloads, 0)
+        self.assertEqual(open(os.path.join(self.cache, V, "vc20_partial.bit"), "rb").read(), b"p vc20")
+
+    def test_download_5xx_gives_up(self):
+        self.gh.fail_downloads = 100
+        r = self.fetch(ok=False)
+        self.assertIn("HTTP 504 (6 tries)", r.stdout + r.stderr)
 
     def test_cache_reused(self):
         self.fetch()

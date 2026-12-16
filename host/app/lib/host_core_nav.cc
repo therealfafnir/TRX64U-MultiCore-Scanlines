@@ -345,6 +345,7 @@ void hc_nav_go(int v)
     plat_arm_drop();
     hc_note_clear();
     n.cm_mode = HCM_OFF;                      // T148: the Cores and ROMs page ends with the view
+    n.pw_ask = 0;                             // T305: so does the question of Power cycle / Power off
     if (g_plat.ask_gone) {
         g_plat.ask_gone();
     }

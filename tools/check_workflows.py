@@ -2,8 +2,8 @@
 """T239.1 D1, S9: the rules a workflow of .github/ must keep, read from the parsed YAML (and, for the repository names, the raw text).
 
   1. no pull_request_target, workflow_run or issue_comment trigger in a workflow that names a secret (secrets.X, secrets: inherit) or an environment
-  2. environment `builds` only in a job called `prerelease` whose `if:` demands a push of main or a v* tag, or in a job called `sdk-release` (T261 D4) whose `if:` demands
-     a push of integration, main or t239.3; the checkout takes the run's own commit
+  2. environment `builds` only in a job called `prerelease` whose `if:` demands a push of main or a v* tag, or in a job called `sdk-release` (T261 D4, T303 D3) whose `if:` demands
+     a push of main; the checkout takes the run's own commit
   3. top-level `permissions: contents: read` (the only key)
   4. every `uses:` is a local path (./) or pinned by a full 40-hex commit SHA; docker:// needs a digest
   5. every container / service image carries @sha256:<64 hex>
@@ -68,7 +68,7 @@ def env_name(job):
 
 
 BUILDS_JOBS = {"prerelease": ("refs/heads/main", "refs/tags/v"),
-               "sdk-release": ("refs/heads/integration", "refs/heads/main", "refs/heads/t239.3")}
+               "sdk-release": ("refs/heads/main",)}      # T303 D3: an SDK release is made from main only
 
 
 def prerelease_guard(jid, job):
@@ -164,7 +164,7 @@ jobs:
   sdk-release:
     runs-on: ubuntu-latest
     environment: builds
-    if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/integration' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/t239.3') }}
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     steps:
       - uses: actions/checkout@%s
         with:
@@ -179,8 +179,7 @@ def selftest():
         "builds outside prerelease": lambda s: s.replace("  a:\n    runs-on: ubuntu-latest", "  a:\n    environment: builds\n    runs-on: ubuntu-latest"),
         "builds without push": lambda s: s.replace("github.event_name == 'push' && ", ""),
         "builds without ref list": lambda s: s.replace(" || startsWith(github.ref, 'refs/tags/v')", ""),
-        "sdk-release without t239.3": lambda s: s.replace(" || github.ref == 'refs/heads/t239.3'", ""),
-        "sdk-release without push": lambda s: s.replace("github.event_name == 'push' && (github.ref == 'refs/heads/integration'", "(github.ref == 'refs/heads/integration'"),
+        "sdk-release without main": lambda s: s.replace("github.event_name == 'push' && github.ref == 'refs/heads/main' }}\n    steps:\n      - uses: actions/checkout@" + "b" * 40 + "\n        with:\n          ref: ${{ github.sha }}\n", "github.event_name == 'push' }}\n    steps:\n      - uses: actions/checkout@" + "b" * 40 + "\n        with:\n          ref: ${{ github.sha }}\n"),
         "builds checkout not own commit": lambda s: s.replace("ref: ${{ github.sha }}", "ref: ${{ github.head_ref }}"),
         "no permissions": lambda s: s.replace("permissions:\n  contents: read\n", ""),
         "permissions write": lambda s: s.replace("contents: read", "contents: write"),

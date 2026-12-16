@@ -3,8 +3,8 @@
 # their pre-release RELEASE in the builds repository, and beside it the applications only trx64u has (U2A), each taken unchanged by name, sha256 and size;
 # a later build is a new pin, reviewed. The .cor may carry the window of the C64 character ROM its Timewarp font needs (T261 D9).
 ID=trx64u
-RELEASE=fw-v0.4.0-20e62b36
+RELEASE=fw-v0.4.2-1157c2e3
 COR_FILE=trx64u.cor
-COR_SHA256=3b3faa45ee2c9c4f5b7801d94e105a99877a6736e930e41848346dfa77f98936
-COR_SIZE=3929609
+COR_SHA256=6da82473beb01ae9bc7c05c4a1037a661a314ea07a1d339d6fd26a9f9240ef80
+COR_SIZE=3961201
 U2A="trex_crt.u2a:4992891b5c6b71b5e09b68cfac92e29037a6bdd9ce41467d3fad91be4c353c76:89045"

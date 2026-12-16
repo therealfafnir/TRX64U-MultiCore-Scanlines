@@ -3,12 +3,18 @@
 #ifndef HOST_HOSTSETUP_H
 #define HOST_HOSTSETUP_H
 
-// D6, D9, D20: true while host.cfg says [Setup] Wizard = new - written by the boot that made the file (a new installation, any kind of boot) and kept until
-// hs_wizard_mark lands. An update of an installed host (its host.cfg is there; without [Setup] it reads none) is never due; update counts as none (T299).
+// D6, D9, D20: true while host.cfg says [Setup] Wizard = new - written by the boot that made the file (a new installation, any kind of boot) - or, T299 S2,
+// update; kept until hs_wizard_mark lands. A host.cfg without [Setup] reads none until the boot's version check (T299 D15.1, hostsetup_board.cc) has made it update. The updater writes update (T299 D15: hs_wizard_mark_update after a .txu, and
+// update_trx.cc after an update package).
 bool hs_wizard_due(void);
+// T299 P1: the occasion that is due (tour.h TO_NEW, TO_UPDATE), 0 none; read it before hs_wizard_mark.
+int hs_wizard_occasion(void);
 // Writes the mark ([Setup] Wizard = none): the wizard does not come by itself again. False when the write did not land (host.cfg full, or the write
 // failed): the caller then takes no first start, else the wizard would replace the auto core at every power-on (review S1).
 bool hs_wizard_mark(void);
+// T299 D15: writes [Setup] Wizard = update: the next start plays the update flow once. The host's .txu install calls it after the write was verified. False when
+// the write did not land.
+bool hs_wizard_mark_update(void);
 
 // D7: the label of the item `item` of the host's store `section` (host.cfg [section]), as the file shows it; false when the host has no such choice item.
 bool hs_item_get(const char *section, const char *item, char *out, int cap);

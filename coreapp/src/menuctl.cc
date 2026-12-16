@@ -13,6 +13,7 @@
 #include "romfind.h"
 #include "listwin.h"
 #include "rawkeys.h"
+#include "coretour.h"                 // T299: the core's tour (tour.h, the shared player)
 #include "textcopy.h"                 // nf_copy: no string precision in a format (the board's printf has none)
 #include <stdio.h>
 #include <stdlib.h>
@@ -110,6 +111,7 @@ MenuCtl::~MenuCtl()
         find_end(&find_);
     }
     picklist_free(&pl_);
+    free(tour_);
 }
 
 void MenuCtl::held_open()
@@ -165,6 +167,21 @@ static bool page_cond(void *user, const char *cond)
 void MenuCtl::build_tree()
 {
     menu_build_for(c_, &tree_, page_cond, const_cast<CoreCtx *>(c_));
+    bool tour_row = !tour_have_;                                     // T299 D12: "Menu tour" under F8's Support, after "Keys and help"; where a core's own node
+    for (int pass = 0; pass < 2 && !tour_row; pass++) {             // took that row's place (add_fixed), after "Bug report"
+        const EntryKind after = pass == 0 ? EK_KEYS_HELP : EK_BUG_REPORT;
+        for (int a = 0; !tour_row && a < tree_.nareas; a++) {
+            for (int b = 0; !tour_row && b < tree_.a[a].ntabs; b++) {
+                const MenuTab &tb = tree_.a[a].tabs[b];
+                for (int i = 0; !tour_row && i < tb.count; i++) {
+                    if (tree_.e[tb.first + i].kind == after) {
+                        menu_insert_entry(&tree_, a, b, i + 1, EK_TOUR, "Menu tour", 0);
+                        tour_row = true;
+                    }
+                }
+            }
+        }
+    }
     // T228 DC1: a node's `hide` ("not shown while the state has a value") holds in a flat list too. A screen reads it at every draw (item()); a list's
     // rows are fixed, so the row is taken out here, when the menu is built (at start and once the libraries are loaded)
     for (int a = 0; a < tree_.nareas; a++) {
@@ -316,6 +333,7 @@ void MenuCtl::refocus()
 // The tree from the descriptor and what is contributed to it (contrib.h). The run loop calls it again once the libraries are loaded.
 void MenuCtl::rebuild()
 {
+    tour_have_ = coretour_exists(c_);                              // T299 D12: the F8 row of a core that ships a tour (its file on the card or in its .cor)
     build_tree();
     if (area_ >= tree_.nareas) {
         area_ = 0;
@@ -397,7 +415,7 @@ bool MenuCtl::is_browser() const
 bool MenuCtl::is_home() const
 {
     const MenuTab &tb = cur();
-    return tb.home;
+    return tb.home && !pick_;                                       // T307: a pick screen opened from Home (Load config...) is a list page with its window, not Home's panel
 }
 
 // What is in a media slot, null when it is empty: a state with no text is an empty slot as one with none is (the session line reads it so too)
@@ -468,7 +486,7 @@ void MenuCtl::go(int area, int tab)
     if (moved) {                                                     // a message of the tab before is not about this one; a switch that has a message of its own sets it after go()
         status_[0] = 0;
         status_bad_ = false;
-        paged_ = false;                                              // T296: "this list is longer than its window" belongs to the page that drew it; the next frame says it again (the Home page draws no list and never does)
+        paged_ = false;                                              // T296: "this list is longer than its window" belongs to the page that drew it; the next frame says it again (Home's page never says it: + and - are the volume there, T307 D6)
     }
     chooser_ = false;
     entry_ = false;
@@ -627,6 +645,7 @@ void MenuCtl::open()
 {
     find_close();                           // T192.4: a close that did not pass leave() (exit_to_machine) left the overlay open: it would swallow every key with nothing drawn
     pend_on_ = false;
+    wait_on_ = false;
     sync_show();                            // T228 R21: what the machine holds may have changed while the menu was closed (a GEOS RAM drive in the REU)
     chooser_ = false;
     entry_ = false;
@@ -659,6 +678,9 @@ void MenuCtl::open()
         pend_goto_[0] = 0;
         goto_spec(spec);
     }
+    if (!app_mode_) {
+        take_ask();                                                     // T305 S3: a Power cycle / Power off hotkey: the menu opens on its F8 row with the question up
+    }
     if (pend_say_[0]) {
         set_status(pend_say_, pend_say_bad_);
         pend_say_[0] = 0;
@@ -675,6 +697,8 @@ void MenuCtl::open()
 void MenuCtl::leave()
 {
     find_close();
+    tour_end();                                                     // T299: a tour does not outlive the menu
+    wait_on_ = false;                       // T305 (third review): a confirmed operation that waits and has not run yet does not run after the menu is gone
     if (app_mode_) {
         return;
     }
@@ -1680,6 +1704,7 @@ void MenuCtl::begin_confirm(const MenuNode *n, const char *question)
     ask_node_ = 0;
     prompt_ = false;
     confirm_node_ = n;
+    confirm_wait_ = 0;                                               // run_fixed sets it after this for a fixed entry that waits
     snprintf(confirm_q_, sizeof(confirm_q_), "%s", question);
     set_status("RETURN confirms, <- cancels", false);
 }
@@ -1800,11 +1825,11 @@ void MenuCtl::pick_status()
 {
     char s[220];
     if (pick_set_ >= 0 && pick_folder_) {
-        snprintf(s, sizeof(s), "Choose the folder for \"%s\"; \"[ use this folder ]\" takes it, <- goes up, ESC cancels", setting_label(pick_set_));
+        snprintf(s, sizeof(s), "Choose the folder for \"%s\"; \"[ use this folder ]\" takes it, LEFT goes up, <- cancels", setting_label(pick_set_));
     } else if (pick_set_ >= 0) {
-        snprintf(s, sizeof(s), "Choose the file for \"%s\"; RETURN takes it, <- goes up, ESC cancels", setting_label(pick_set_));
+        snprintf(s, sizeof(s), "Choose the file for \"%s\"; RETURN takes it, LEFT goes up, <- cancels", setting_label(pick_set_));
     } else {
-        snprintf(s, sizeof(s), "Choose the folder; \"%s\" takes it, <- goes up, ESC cancels", pick_task_ && pick_task_->pick_label ? pick_task_->pick_label : "Create here");
+        snprintf(s, sizeof(s), "Choose the folder; \"%s\" takes it, LEFT goes up, <- cancels", pick_task_ && pick_task_->pick_label ? pick_task_->pick_label : "Create here");
     }
     if (pick_more_) {                                               // the folder is longer than the memory budget (listgrow.h): said, never just cut
         size_t l = strlen(s);
@@ -2474,6 +2499,10 @@ bool MenuCtl::pick_key(int k, Result *out)
         case KEY_RETURN:
         case KEY_SPACE: {
             pick_ = pick_sets_ = false;
+            if (c_->desc->mount_slots && c_->desc->mount_slots->steps) {      // T312 S3a, D6: a slot that loads in steps: the config loads as the menu's job (tick, config.load_job), which closes the menu once it is in
+                *out = start_load(JOB_CONFIG, 0, "Load config", CONFIG_JOB_OP, sets_[pick_sel_], 0);
+                return true;
+            }
             OpIn in[1] = { in_str("name", sets_[pick_sel_]) };
             OpResult r;
             int rc = m_call(c_, menu_fixed(EK_LOAD_SET, 0)->op, in, 1, &r);
@@ -2633,6 +2662,11 @@ MenuCtl::Result MenuCtl::start_job(const Task &t, const char *name, bool bare)
     busy_ = true;
     job_started_ = false;
     job_task_ = &t;
+    job_kind_ = JOB_TASK;                                            // start_load sets its own kind after this
+    job_cancel_seen_ = false;
+    job_cancel_calls_ = 0;
+    job_fetch_ = false;
+    action_job_end();                                                // T312 (self-review S4): a new job; nothing of an earlier file action's job is noted as half in
     c_->job_pct = 0;
     c_->job_path[0] = 0;
     c_->job_note[0] = 0;
@@ -2654,6 +2688,39 @@ MenuCtl::Result MenuCtl::start_job(const Task &t, const char *name, bool bare)
     return R_REDRAW;
 }
 
+// T312 S1-S4, D5: a load as the menu's job: a file action with `job` (a: the action, file: its file) or a config (a null, op CONFIG_JOB_OP, file: the config's name). The
+// row says "Loading <file>" with the percentage and the bar (job_text), the status line "<- cancels"; tick calls the operation again while it answers `more`, then load_end
+// closes the menu as the action would (closes_menu; a config always, it reset the core; not while a core that needs a program waits), or says "Cancelled: <label>".
+MenuCtl::Result MenuCtl::start_load(int kind, const FileAction *a, const char *label, const char *op, const char *file, int32_t ask)
+{
+    if (snprintf(job_label_, sizeof(job_label_), "%s", label ? label : "") >= (int)sizeof(job_label_)) {
+        memcpy(job_label_ + sizeof(job_label_) - 4, "...", 4);       // a label longer than the copy (the record sets no limit) is cut where it shows (self-review)
+    }
+    job_load_ = Task();
+    job_load_.label = job_label_;
+    job_load_.op = op;
+    job_load_.job = true;
+    job_act_ = FileAction();
+    if (a) {
+        job_act_ = *a;
+        job_act_.label = job_label_;
+        job_load_.bind = a->bind;
+        job_load_.nbind = a->nbind;
+        job_load_.closes_menu = menu_action_closes(c_, *a);
+    } else {
+        job_load_.closes_menu = true;
+    }
+    start_job(job_load_, file, true);                               // bare: job_name_ is the file (or the config's name) as given
+    job_kind_ = kind;
+    job_ask_ = ask;
+    job_token_ = kind == JOB_CONFIG ? config_job_token(c_) : 0;    // third review 3: config.load_job takes only this job's calls
+    if (kind == JOB_ACTION) {                                        // final review A3: noted from here, before the first call: config.save, config.load and the Persist apply wait
+        action_job_begin(op, job_load_.bind, job_load_.nbind, job_name_, ask);    // for its end (a call queued right behind the first one would see the slot half in)
+    }
+    set_status("<- cancels", false);                                 // D5: the cancel key stands in the status line, not in the row
+    return R_REDRAW;
+}
+
 // T262 P4: what a node's job is called while it runs: the node's `busy` text (a spec, resolved now), else the node's label.
 void MenuCtl::job_busy(char *out, int n) const
 {
@@ -2668,6 +2735,20 @@ void MenuCtl::job_busy(char *out, int n) const
 
 void MenuCtl::job_text(char *left, int ln, char *right, int rn, char *sub, int sn) const
 {
+    if (job_kind_ != JOB_TASK) {                                     // T312 D5: "Loading <file>" (the path the operation reports, else the job's file or config), the percentage, the bar
+        snprintf(left, ln, "Loading %s", base_name_of(c_->job_path[0] ? c_->job_path : job_name_));
+        snprintf(right, rn, "%d%s", c_->job_pct, "%");              // the firmware's printf has no %%
+        if (sub && sn) {
+            char bar[24];
+            int fill = c_->job_pct * 20 / 100;
+            for (int i = 0; i < 20; i++) {
+                bar[i] = i < fill ? '#' : '-';
+            }
+            bar[20] = 0;
+            snprintf(sub, sn, "[%s]", bar);
+        }
+        return;
+    }
     const bool pct = !job_node_ || job_seen_pct_ || c_->job_pct > 0;         // a node's job shows a percentage once the operation reports one; a file written by a task always does
     if (c_->job_path[0]) {
         snprintf(left, ln, "Writing %s", c_->job_path);
@@ -2699,10 +2780,24 @@ bool MenuCtl::tick()
     if (!busy_) {
         return false;
     }
+    if (job_kind_ == JOB_ACTION && action_job_dropped()) {          // T312 (self-review S4): the menu closed with the load half in and the base cancelled it (mediamounts.cc
+        busy_ = false;                                               // action_drop_due): the job ends here, without a call
+        c_->job_cancel = false;
+        action_job_end();
+        job_pend_close(true);
+        char cm[96];
+        snprintf(cm, sizeof(cm), "Cancelled: %s (the menu closed)", job_task_->label);
+        set_status(cm, false);
+        return true;
+    }
     if (!job_started_ && c_->job_cancel) {                          // cancelled before the first chunk: nothing exists yet
         busy_ = false;
         sf_after_ = -1;
         c_->job_cancel = false;
+        if (job_kind_ == JOB_ACTION) {
+            action_job_end();                                        // final review A3: noted since start_load
+            job_pend_close(true);                                    // self-review: the job's end closes run_action's pend_begin here too
+        }
         if (job_bare_ && job_task_->label && job_task_->label[0]) {                       // the operation names its own target: say the task, not a file
             char cm[64];
             snprintf(cm, sizeof(cm), "Cancelled: %s", job_task_->label);
@@ -2714,11 +2809,32 @@ bool MenuCtl::tick()
     }
     const Task &t = *job_task_;
     OpResult r;
+    r.queue_full = false;                                            // only Executor::call sets it: a call that does not reach the executor (no executor, a binding refused) is no full queue
     const bool cancel_asked = c_->job_cancel;                        // the operation clears it when it drops the job
-    c_->job_step = true;
+    job_cancel_seen_ = job_cancel_seen_ || cancel_asked;             // T312 (self-review S2): a load that takes the cancel a call late still ends as cancelled
+    const bool was_started = job_started_;
+    c_->job_step = job_kind_ != JOB_CONFIG;                          // T312 (second review 5): config.load_job sets the flag for its own slots; raised here, an operation queued ahead of it would run stepped
     job_started_ = true;
-    int rc = m_run_bound(c_, t.op, t.bind, t.nbind, 0, &r, 0, job_name_);
+    int rc;
+    if (job_kind_ == JOB_ACTION) {                                   // T312 S1: the file action's own call, with its file and asked value
+        if (!was_started) {
+            c_->fs->file_loading(true);                              // final review A8: the flag of a file still being fetched is this first call's (taken below)
+        }
+        rc = m_run_bound(c_, t.op, t.bind, t.nbind, job_name_, &r, job_ask_);
+    } else if (job_kind_ == JOB_CONFIG) {                            // T312 S3a: config.load_job with the name picked; `next` from the second call on; the job's token
+        OpIn in[3] = { in_str("name", job_name_), in_int("next", was_started ? 1 : 0), in_int("token", job_token_) };
+        rc = m_call(c_, t.op, in, 3, &r);
+    } else {
+        rc = m_run_bound(c_, t.op, t.bind, t.nbind, 0, &r, 0, job_name_);
+    }
     c_->job_step = false;
+    if (rc == OPE_BUSY && r.queue_full) {                            // T312 (review 2a, second review 3, third review 2): the executor's queue was full and the handler did not run (exec.cc
+        job_started_ = was_started;                                  // Executor::call): the same call again at the next pass, for every kind of job; what the job holds (a partial load, a file,
+        return false;                                                // a config that waits) stays as it is. A handler's own OPE_BUSY is a refusal: the job ends below, red, with its reason
+    }
+    if (job_kind_ == JOB_ACTION && !was_started) {
+        job_fetch_ = c_->fs->file_loading(true);                     // final review A8: the first call opened the file; an open on another task later does not make the action pending
+    }
     if (c_->job_pct > 0) {
         job_seen_pct_ = true;
     }
@@ -2727,10 +2843,34 @@ bool MenuCtl::tick()
         sf_after_ = -1;
         c_->job_cancel = false;
         set_status(r.msg[0] ? r.msg : "failed", true);
-        if (is_browser()) {
+        if (job_kind_ == JOB_ACTION) {
+            action_job_end();
+            job_pend_close(job_cancel_seen_);                        // T312: the action's pend_end comes when its job ends (an /Online file still fetching runs it again); not after <- (final review A7)
+        }
+        if (job_kind_ == JOB_CONFIG) {
+            config_load_abandon(c_);                                 // T312 (review 2a): a failed call leaves no load waiting (config.load_job ends it first); were one to, its cancel path drops it
+        }
+        if (job_kind_ == JOB_TASK && is_browser()) {                // a load wrote nothing: the folder stays as it is
             fm_.load_dir();
             fm_.up_while_gone();
         }
+        return true;
+    }
+    if (r.more && job_kind_ != JOB_TASK) {
+        if (job_kind_ == JOB_ACTION && !was_started) {               // T312 (self-review S4): the load is half in from here; should the menu close, the base cancels it
+            action_job_loading();
+        }
+        if (job_kind_ == JOB_ACTION && job_cancel_seen_ && ++job_cancel_calls_ >= STEP_STALL_MAX) {
+            busy_ = false;                                           // final review A2: an operation that answers `more` to STEP_STALL_MAX calls since <- ignores the cancel; KS_BUSY takes every
+            c_->job_cancel = false;                                  // key, so without this end nobody could leave the menu. The base knows no slot and ejects nothing: what the operation
+            action_job_end();                                        // holds stays with it (a config's load has its own bound, StepWatch)
+            job_pend_close(true);
+            char cm[OP_MSG_MAX];
+            snprintf(cm, sizeof(cm), "Cancelled: %s (no answer to the cancel)", t.label);
+            set_status(cm, false);
+            return true;
+        }
+        set_status(job_cancel_seen_ ? "Cancelling ..." : "<- cancels", false);   // T312 D5: the row carries the file and the percentage; after <- the status keeps saying so
         return true;
     }
     if (r.more) {
@@ -2752,6 +2892,13 @@ bool MenuCtl::tick()
     busy_ = false;
     const bool dropped = c_->job_cancel;
     c_->job_cancel = false;
+    if (job_kind_ == JOB_CONFIG) {                                   // T312 (review 5): config.load_job says how it ended; a cancel it carried over from an earlier call shows only there
+        return load_end(r, r.ndata > 0 && r.data[0] == CONFIG_JOB_CANCELLED);
+    }
+    if (job_kind_ != JOB_TASK) {
+        action_job_end();
+        return load_end(r, job_cancel_seen_ || dropped);             // self-review S2: <- in any call of the job, not only this one
+    }
     c_->lib.nmarked = c_->lib.marked_cut = 0;                                            // a job used the marks up
     if (is_browser()) {
         fm_.load_dir();
@@ -2776,6 +2923,61 @@ bool MenuCtl::tick()
         (app_mode_ ? close_req_ : pump_close_) = true;
     }
     return true;
+}
+
+// T312 S1, S3a, S4: a load's job has ended (the operation answered done). After a cancel the slot is empty, the menu stays open and the status says "Cancelled: <label>",
+// with the operation's reason after it when it gives one: a file action's message after a full stop, a config's short reason in brackets ("Cancelled: Load config (no
+// progress)", second review 6: config.load_job answers the reason only, the details are on the console); else as the action without `job` ends (run_action_inner): the
+// folder of the file, the status "<label>: <file>" (a config: its message), a prompt the operation asked for, the menu closed - not while a core that needs a program
+// waits for one (closable: the pump's close does not ask).
+bool MenuCtl::load_end(const OpResult &r, bool cancelled)
+{
+    const Task &t = *job_task_;
+    char s[OP_MSG_MAX];
+    if (cancelled) {
+        if (job_kind_ == JOB_ACTION) {
+            job_pend_close(true);
+        }
+        int w = snprintf(s, sizeof(s), "Cancelled: %s", t.label);
+        if (r.msg[0] && w > 0 && w < (int)sizeof(s)) {
+            snprintf(s + w, sizeof(s) - w, job_kind_ == JOB_CONFIG ? " (%s)" : ". %s", r.msg);
+        }
+        set_status(s, false);
+        return true;
+    }
+    if (job_kind_ == JOB_ACTION) {
+        job_pend_close(false);
+        if (pend_on_) {
+            return true;                                             // an /Online file still fetching: pend_tick runs the action again
+        }
+        if (take_prompt()) {                                         // the operation asks which one (a zip of several): the menu stays up until the choice loads
+            pl_close_ = t.closes_menu;
+            return true;
+        }
+        note_last_dir(job_name_);
+        char lb[120];
+        media_action_label(c_, t.label, lb, sizeof(lb));
+        snprintf(s, sizeof(s), "%s: %s", lb, base_name_of(job_name_));
+        set_status(s, false);
+    } else {
+        set_status(r.msg[0] ? r.msg : "done", false);
+    }
+    if (t.closes_menu && closable()) {
+        leave();
+        (app_mode_ ? close_req_ : pump_close_) = true;
+    }
+    return true;
+}
+
+// T312: every end of a file action's job closes what run_action's pend_begin opened (run_action skips its own pend_end while the job runs): after a load that ran to its
+// end or failed, the action is pending (pend_tick runs it again, as without job) when its first call found the file still being fetched (job_fetch_, final review A8:
+// the flag of that call only; an /Online open on another task during the job does not count). The flag that stands now is taken all the same, as pend_end takes it. After
+// a cancel (self-review nit: the early cancel, <-, the menu closed, no answer to the cancel; final review A7: also a failed call after <-) the action the person
+// cancelled does not run again.
+void MenuCtl::job_pend_close(bool cancelled)
+{
+    c_->fs->file_loading(true);
+    pend_arm(job_act_, job_name_, job_ask_, job_fetch_ && !cancelled);
 }
 
 bool MenuCtl::text_key(int k, Result *out)
@@ -2878,6 +3080,14 @@ bool MenuCtl::text_key(int k, Result *out)
         case KEY_RETURN: {
             confirm_node_ = 0;
             entry_ = false;
+            if (confirm_wait_) {                                     // T305 (third review): an operation that waits: the line now, the operation at the next quiet pass (pump)
+                wait_node_ = *n;
+                wait_on_ = true;
+                set_status(confirm_wait_, false);
+                confirm_wait_ = 0;
+                *out = R_REDRAW;
+                return true;
+            }
             OpResult r;
             int rc = m_run_bound(c_, n->op, n->bind, n->nbind, 0, &r);
             if (rc) {
@@ -3126,7 +3336,9 @@ MenuCtl::Result MenuCtl::run_action(const FileAction &a, const char *file, int32
 {
     pend_begin();
     const Result r = run_action_inner(a, file, ask);
-    pend_end(a, file, ask);
+    if (!(busy_ && job_kind_ == JOB_ACTION)) {                      // T312: a job's pend_end comes when the job ends (load_end, tick)
+        pend_end(a, file, ask);
+    }
     return r;
 }
 
@@ -3138,7 +3350,13 @@ void MenuCtl::pend_begin()
 
 void MenuCtl::pend_end(const FileAction &a, const char *file, int32_t ask)
 {
-    if (c_->fs->file_loading(true) && strlen(file) < sizeof(pend_file_) && strlen(fm_.path) < sizeof(pend_dir_)) {
+    pend_arm(a, file, ask, c_->fs->file_loading(true));
+}
+
+// The action waits for its file (fetching: the file is still being fetched) and runs again from pend_tick
+void MenuCtl::pend_arm(const FileAction &a, const char *file, int32_t ask, bool fetching)
+{
+    if (fetching && strlen(file) < sizeof(pend_file_) && strlen(fm_.path) < sizeof(pend_dir_)) {
         pend_act_ = a;
         if (a.label && a.label != pend_label_) {                         // the label may be a repeated entry's (chooser_lbl_), which the next sheet refills
             snprintf(pend_label_, sizeof(pend_label_), "%s", a.label);
@@ -3176,6 +3394,17 @@ bool MenuCtl::pend_tick(uint32_t now)
     return true;
 }
 
+// The folder of the last file the menu mounted or ran: where a Create task's folder browser starts when the menu has no folder of its own
+void MenuCtl::note_last_dir(const char *file)
+{
+    const char *src = fm_.image_ft >= 0 ? fm_.path : file;          // inside a disk image: the image's own folder
+    const char *sl = strrchr(src, '/');
+    if (sl && sl != src && (size_t)(sl - src) < sizeof(fm_.last_dir)) {
+        memcpy(fm_.last_dir, src, (size_t)(sl - src));
+        fm_.last_dir[sl - src] = 0;
+    }
+}
+
 MenuCtl::Result MenuCtl::run_action_inner(const FileAction &a, const char *file, int32_t ask)
 {
     if (a.op && !strncmp(a.op, "ui.", 3)) {
@@ -3201,6 +3430,10 @@ MenuCtl::Result MenuCtl::run_action_inner(const FileAction &a, const char *file,
     if (a.index) {
         ask = a.index;                                                    // T228 R21: the number of the repeated entry goes to the bound asked value
     }
+    if (a.job) {                                                          // T312 S1, S2: a stepped load: the menu's job calls the operation (tick, load_end)
+        chooser_ = false;
+        return start_load(JOB_ACTION, &a, a.label, a.op, file, ask);
+    }
     int rc = m_run_bound(c_, a.op, a.bind, a.nbind, file, &r, ask);
     if (rc) {
         set_status(r.msg[0] ? r.msg : "failed", true);
@@ -3217,14 +3450,7 @@ MenuCtl::Result MenuCtl::run_action_inner(const FileAction &a, const char *file,
         return R_REDRAW;
     }
     const char *slash = strrchr(file, '/');
-    {   // the folder of the last file the menu mounted or ran: where a Create task's folder browser starts when the menu has no folder of its own
-        const char *src = fm_.image_ft >= 0 ? fm_.path : file;      // inside a disk image: the image's own folder
-        const char *sl = strrchr(src, '/');
-        if (sl && sl != src && (size_t)(sl - src) < sizeof(fm_.last_dir)) {
-            memcpy(fm_.last_dir, src, (size_t)(sl - src));
-            fm_.last_dir[sl - src] = 0;
-        }
-    }
+    note_last_dir(file);
     char s[200], lb[120];
     media_action_label(c_, a.label, lb, sizeof(lb));                      // T292 D3: "Mount Disk to Drive 9"
     snprintf(s, sizeof(s), "%s: %s", lb, slash ? slash + 1 : file);
@@ -3293,8 +3519,31 @@ bool MenuCtl::pump(bool quiet)
 {
     int nk = quiet ? 0 : 1;
     bool changed = false;
+    if (nk == 0 && tour_due_ && find_can_open()) {                   // T299 D12: the first start's tour, on the first quiet pass of the open menu (after a module's question)
+        tour_due_ = false;
+        const bool played = tour_start();
+        if (c_->settings && !c_->settings->safe() && !c_->settings->fallback() && coretour_first_start(c_)) {
+            c_->settings->save();                                   // the first start is spent, played or not: the next start is not a first start (D12); a file that is there now is not written over
+        }
+        if (played) {
+            nk++;
+            changed = true;
+        }
+    }
     if (goto_redraw_) {                                              // T262 D4: a goto_screen of a library moved the open menu (the loop took the request at its pass): the screen is drawn now, not with the next key
         goto_redraw_ = false;
+        changed = true;
+    }
+    if (nk == 0 && wait_on_) {                                       // T305 (third review): the confirmed operation that waits; the pass of its RETURN drew the line, this one runs it
+        wait_on_ = false;
+        OpResult r;
+        int rc = m_run_bound(c_, wait_node_.op, wait_node_.bind, wait_node_.nbind, 0, &r);
+        set_status(r.msg[0] ? r.msg : (rc ? "failed" : "done"), rc != 0);
+        if (!rc && wait_node_.closes_menu) {                         // as a key's R_CLOSE (pend_tick does the same)
+            leave();
+            (app_mode_ ? close_req_ : pump_close_) = true;
+        }
+        nk++;
         changed = true;
     }
     if (nk == 0 && wizard() && map_tick()) {                         // a wizard's next press (the pad mapping)
@@ -3646,6 +3895,9 @@ MenuCtl::Result MenuCtl::activate(bool primary, bool all)
         return R_NONE;
     case EK_NODE:
         return run_node(tree_.nodes[e.index], e.label);
+    case EK_TOUR:                                                   // T299 D12: the core's tour again
+        tour_start();
+        return R_REDRAW;
     case EK_KEYS_HELP:                                              // T228 D12: the viewer on the keys text; the screens this core has decide which parts it names
         {
             char tw[96], mon[96];
@@ -3833,6 +4085,7 @@ MenuCtl::Result MenuCtl::run_fixed(const MenuEntry &e)
         fixed_q.op = fd->op;
         fixed_q.closes_menu = fd->closes;
         begin_confirm(&fixed_q, fd->confirm);
+        confirm_wait_ = fd->wait;
         return R_REDRAW;
     }
     int rc = m_call(c_, fd->op, 0, 0, &r);
@@ -3994,6 +4247,12 @@ MenuCtl::Result MenuCtl::hotkey(int k)
 // T209 D4: the same words in the host and the core application: "+/- PAGE" names the keys of a list that is longer than its window. Not in a text entry or a job, and only where the paging stage holds the keys (T296: not in an application's screen).
 void MenuCtl::footer_legend(char *out, int n)
 {
+    if (tour_) {                                                    // T299 S19: a coach step names exactly the keys that work in it
+        TourView v;
+        tour_view(&v);
+        snprintf(out, n, "%s", v.keys);
+        return;
+    }
     footer_legend_keys(out, n);
     if (paged_ && !entry_ && !busy_ && !wizard() && !fm_.view && stage_on(KS_PAGING)) {
         int p = (int)strlen(out);
@@ -4031,7 +4290,7 @@ void MenuCtl::footer_legend_keys(char *out, int n)
         return;
     }
     if (fm_.view) {                                                    // gate fix 8: the text and hex views have their own keys; the screen carries this one legend (view_status names the position only)
-        snprintf(out, n, "UP/DOWN  PAGE   HOME/END  TOP OR END   ESC  BACK");
+        snprintf(out, n, "UP/DOWN  PAGE   HOME/END  TOP OR END   <-  BACK");
         return;
     }
     if (learn_ >= 0) {
@@ -4151,20 +4410,20 @@ void MenuCtl::footer_legend_keys(char *out, int n)
         return;
     }
     if (cur().drive_page) {                                           // T212 D5: the drive list
-        snprintf(out, n, "UP/DOWN  CHOOSE   RETURN  DO IT   ESC  BACK");
+        snprintf(out, n, "UP/DOWN  CHOOSE   RETURN  DO IT   <-  BACK");
         return;
     }
     if (cur().page) {                                                 // T187 D2: a page a row opened; gate 1: its way back is worded as every list's
         const int sel = cur().count > 0 ? sel_[area_][tab_] : -1;
         const bool learn_row = sel >= 0 && tree_.e[cur().first + sel].kind == EK_SETTING && hk_learn_item(c_, tree_.e[cur().first + sel].index);
-        snprintf(out, n, "%s", learn_row ? "UP/DOWN  CHOOSE   RETURN  LEARN KEY   <- ->  CHANGE   ESC  BACK" : "UP/DOWN  CHOOSE   <- ->  CHANGE   ESC  BACK");
+        snprintf(out, n, "%s", learn_row ? "UP/DOWN  CHOOSE   RETURN  LEARN KEY   LEFT/RIGHT  CHANGE   <-  BACK" : "UP/DOWN  CHOOSE   LEFT/RIGHT  CHANGE   <-  BACK");
         return;
     }
     // T212 D16: every list area's foot reads like the drive list's; what the rail (F1-F8) and the tab strip (the numbers) show is not repeated here.
     // T232: a pad-key row on a tab learns by RETURN, as a hotkey row on a page does (the page's foot above)
     const int tsel = cur().count > 0 ? sel_[area_][tab_] : -1;
     const bool tab_learn = tsel >= 0 && tree_.e[cur().first + tsel].kind == EK_SETTING && hk_learn_item(c_, tree_.e[cur().first + tsel].index);
-    int p = snprintf(out, n, "%s", tab_learn ? "UP/DOWN  CHOOSE   RETURN  LEARN KEY   <- ->  CHANGE   ESC  BACK" : "UP/DOWN  CHOOSE   RETURN  DO IT   ESC  BACK");
+    int p = snprintf(out, n, "%s", tab_learn ? "UP/DOWN  CHOOSE   RETURN  LEARN KEY   LEFT/RIGHT  CHANGE   <-  BACK" : "UP/DOWN  CHOOSE   RETURN  DO IT   <-  BACK");
     // the letters of this page's buttons first, then the core's own that this page does not claim, as far as the line holds (about 92 characters)
     for (int i = cur().first; i < cur().first + cur().count && i < tree_.n && p < n - 12; i++) {
         const MenuEntry &e = tree_.e[i];
@@ -4517,6 +4776,38 @@ bool MenuCtl::take_screen()
         c_->lib.want_name[0] = 0;
     }
     return went;
+}
+
+// T305 S3: the key of a system action (hotkeys.cc hk_sys_ask) asked the question of its fixed row: the menu goes to the row (F8 System > Actions) and runs it as
+// RETURN on it does - the row's question comes up and nothing runs before RETURN. The request is taken once; a core whose menu has no such row stays where it is.
+bool MenuCtl::take_ask()
+{
+    const int kind = c_->want_ask;
+    c_->want_ask = 0;
+    if (!kind) {
+        return false;
+    }
+    for (int a = 0; a < tree_.nareas; a++) {
+        for (int b = 0; b < tree_.a[a].ntabs; b++) {
+            const MenuTab &tb = tree_.a[a].tabs[b];
+            for (int i = 0; i < tb.count; i++) {
+                const MenuEntry &e = tree_.e[tb.first + i];
+                if ((int)e.kind != kind) {
+                    continue;
+                }
+                find_close();
+                go(a, b);
+                if (area_ != a || tab_ != b) {
+                    return false;                                            // the tab is not a place to be now (tab_off)
+                }
+                sel_[area_][tab_] = i;
+                settle();
+                run_fixed(e);
+                return true;
+            }
+        }
+    }
+    return false;
 }
 
 // The text a node's `sub` or `chip` key names: "@state.name" (a state value), "@info.Line" (an application information line), "link.Line" (ONLINE when
@@ -4974,6 +5265,7 @@ bool MenuCtl::stage_on(int stage) const
     case KS_APP_TERM: return layout_is("terminal") && app_mode_ && !busy_ && !entry_ && !pick_;
     case KS_CORE: return c_->merge && c_->merge->nkeys_all() > 0 && !app_mode_ && !busy_ && !entry_ && !pick_;      // the rows of the core's record say which tab they are for (core_row_next)
     case KS_FIND: return find_.open;
+    case KS_TOUR: return tour_ != 0;
     case KS_BUSY: return busy_;
     case KS_PICK: return pick_ && !(pick_form_ && sf_edit_ >= 0);          // the form's own text being typed is the entry's
     case KS_ENTRY: return entry_;
@@ -5244,6 +5536,11 @@ MenuCtl::Result MenuCtl::run_intent(const MenuIntent &in, bool *took)
         }
         find_open_now();
         return find_.open ? R_REDRAW : R_NONE;
+    case MI_TOUR_NEXT:
+    case MI_TOUR_BACK:
+    case MI_TOUR_END:
+    case MI_TOUR_KEY:
+        return tour_key(in);
     case MI_FIND_KEY:
         switch (find_key(&find_, k)) {
         case FA_CLOSE:
@@ -6103,4 +6400,255 @@ MenuCtl::Result MenuCtl::find_activate()
         }
     }
     return R_REDRAW;
+}
+
+// ---- T299 P3, D12: the core's tour (coretour.h) ------------------------------------------------------------------------------------------------
+void MenuCtl::tour_first_start(bool first)
+{
+    tour_due_ = first && tour_have_;
+}
+
+bool MenuCtl::tour_start()
+{
+    if (tour_) {
+        return true;
+    }
+    if (!find_can_open()) {
+        return false;                                               // only from an idle page, as the search (§3: not in a dialog, a job, a picker, a wizard, the viewer)
+    }
+    TourFlow *f = (TourFlow *)malloc(sizeof(TourFlow));
+    if (!f) {
+        set_status("No memory to play the tour now", true);
+        return false;
+    }
+    char why[120];
+    const char *from = "";
+    const int r = coretour_read(c_, f, why, sizeof(why), &from);
+    if (r != TFR_FILE) {
+        free(f);
+        if (r != TFR_NONE) {
+            char m[OP_MSG_MAX];
+            snprintf(m, sizeof(m), "The tour cannot be played: %s %s", CORETOUR_FILE, why);
+            set_status(m, true);
+            printf("[core] tour: %s\n", m);
+        }
+        return false;
+    }
+    for (int i = 0; i < f->nwarn; i++) {                            // S13: what a step runs without
+        printf("[core] %s line %d: %s; the step runs without it\n", CORETOUR_FILE, f->warn[i].line, f->warn[i].why);
+    }
+    printf("[core] tour: %s from the %s, %d steps\n", CORETOUR_FILE, from, f->n);
+    tour_ = f;
+    tour_step_ = 0;
+    tour_enter();
+    return true;
+}
+
+void MenuCtl::tour_end()
+{
+    if (!tour_) {
+        return;
+    }
+    free(tour_);
+    tour_ = 0;
+    tour_hint_ = false;
+    tour_rev_++;
+}
+
+void MenuCtl::tour_enter()
+{
+    const TourStep &s = tour_->step[tour_step_];
+    if (s.go[0] && !goto_spec(s.go)) {
+        printf("[core] tour: %s is not a place of this menu now; the step runs over the page that is up\n", s.go);
+    }
+    tour_hint_ = false;
+    tour_rev_++;
+}
+
+void MenuCtl::tour_name(const MenuIntent &vin, char *specific, int n, const char **base) const
+{
+    specific[0] = 0;
+    *base = "";
+    switch (vin.id) {
+    case MI_AREA:
+        *base = "area";
+        snprintf(specific, n, "area:%d", (int)vin.arg);             // the row's argument is the F key's number (menukeytab.cc F8KEYS)
+        break;
+    case MI_TAB:
+        *base = "tab";
+        snprintf(specific, n, "tab:%d", vin.key - '0');
+        break;
+    case MI_MOVE:
+        *base = "move";
+        break;
+    case MI_PAGE:
+        *base = "page";
+        break;
+    case MI_RIGHT:                                                  // a setting's next value or the page a row opens; never a file's first action (it would run it)
+        if (on_setting() || (!is_browser() && !screen() && cur().count > 0 && tree_.e[cur().first + sel_[area_][tab_]].kind == EK_OPENS)) {
+            *base = "right";
+        }
+        break;
+    default:
+        break;
+    }
+}
+
+MenuCtl::Result MenuCtl::tour_key(const MenuIntent &in)
+{
+    if (!tour_) {
+        return R_NONE;
+    }
+    const TourStep &s = tour_->step[tour_step_];
+    const int wiz = in.id == MI_TOUR_NEXT ? TC_NEXT : in.id == MI_TOUR_BACK ? TC_BACK : in.id == MI_TOUR_END ? TC_END : TC_NONE;
+    MenuIntent vin;
+    vin.id = MI_NONE;
+    char nm[24] = "";
+    const char *base = "", *which = nm;
+    if (wiz == TC_NONE) {
+        if (!resolve_from(in.key, KS_TOUR + 1, 0, &vin, in.shift)) {   // the key as the page under the tour takes it
+            vin.id = MI_NONE;
+        }
+        tour_name(vin, nm, sizeof(nm), &base);
+    }
+    int act = tour_coach_key(s, wiz, nm);
+    if (act == TC_HINT && base[0]) {
+        act = tour_coach_key(s, wiz, base);
+        which = base;
+    }
+    switch (act) {
+    case TC_NEXT:
+        if (tour_step_ + 1 >= tour_->n) {
+            tour_end();                                             // the last step: the tour ends; it writes nothing of its own (P12)
+        } else {
+            tour_step_++;
+            tour_enter();
+        }
+        return R_REDRAW;
+    case TC_BACK:
+        if (tour_step_ > 0) {
+            tour_step_--;
+            tour_enter();                                           // the step's place again
+        } else if (tour_hint_) {
+            tour_hint_ = false;                                     // the first step: only the hint goes
+            tour_rev_++;
+        }
+        return R_REDRAW;
+    case TC_END:
+        tour_end();
+        return R_REDRAW;
+    case TC_WAIT:
+    case TC_PASS: {
+        char before[OP_MSG_MAX];
+        snprintf(before, sizeof(before), "%s", status_);
+        const Result r = apply(vin);                                // the real key (D5)
+        if (!tour_) {
+            return r == R_NONE ? R_REDRAW : r;                      // the key closed the menu, and the tour with it: `s` is gone
+        }
+        const bool done = r != R_NONE && !(status_bad_ && strcmp(before, status_));   // S18: refused, or a new bad note: the step waits on
+        const bool hinted = tour_hint_;
+        tour_hint_ = false;
+        if (act == TC_WAIT && tour_waited(s, which, done)) {
+            printf("[core] tour: %s ran, the step goes on\n", which);
+            if (tour_step_ + 1 >= tour_->n) {
+                tour_end();
+            } else {
+                tour_step_++;
+                tour_enter();
+            }
+        } else if (hinted) {
+            tour_rev_++;                                            // the hint goes; the page under the panel tells ui.cc itself what moved
+        }
+        return R_REDRAW;
+    }
+    default:
+        if (!tour_hint_) {
+            tour_hint_ = true;                                      // S16: nothing happens; the panel says which key works
+            tour_rev_++;
+        }
+        return R_REDRAW;
+    }
+}
+
+// The words of a name of a step's wait / allow, as the foot says them
+// (R6: a key never stands alone - "F3 Library", "2 Video tab": the area's and the tab's own names, the core's data)
+static const char *tour_key_words(const MenuTree &tr, int area, const char *name, char *buf, int n)
+{
+    if (!strncmp(name, "area:", 5)) {
+        char key[8];
+        snprintf(key, sizeof(key), "F%s", name + 5);
+        const char *nm = "open";
+        for (int a = 0; a < tr.nareas; a++) {
+            if (tr.a[a].key && !strcmp(tr.a[a].key, key) && tr.a[a].name && tr.a[a].name[0]) {
+                nm = tr.a[a].name;
+            }
+        }
+        snprintf(buf, n, "%s %s", key, nm);
+    } else if (!strcmp(name, "area")) {
+        snprintf(buf, n, "F1-F8 areas");
+    } else if (!strncmp(name, "tab:", 4)) {
+        const int num = atoi(name + 4);
+        const char *nm = "";
+        for (int b = 0; area >= 0 && area < tr.nareas && b < tr.a[area].ntabs; b++) {
+            if (tr.a[area].tabs[b].n == num && !tr.a[area].tabs[b].page && tr.a[area].tabs[b].name) {
+                nm = tr.a[area].tabs[b].name;
+            }
+        }
+        snprintf(buf, n, "%s %s%stab", name + 4, nm, nm[0] ? " " : "");
+    } else if (!strcmp(name, "tab")) {
+        snprintf(buf, n, "1-8 tabs");
+    } else if (!strcmp(name, "move")) {
+        snprintf(buf, n, "UP/DOWN select");
+    } else if (!strcmp(name, "page")) {
+        snprintf(buf, n, "+/- page");
+    } else if (!strcmp(name, "right")) {
+        snprintf(buf, n, "RIGHT change");
+    } else {
+        buf[0] = 0;
+    }
+    return buf;
+}
+
+bool MenuCtl::tour_view(TourView *v) const
+{
+    if (!tour_) {
+        return false;
+    }
+    const TourStep &s = tour_->step[tour_step_];
+    snprintf(v->title, sizeof(v->title), "%s", s.title);
+    snprintf(v->pos, sizeof(v->pos), "%d/%d", tour_step_ + 1, tour_->n);
+    v->text = s.text;
+    v->anchor = s.anchor;
+    v->hinting = tour_hint_;
+    int o = 0;
+    char w[48];
+    for (int i = 0; i < s.nallow && o < (int)sizeof(v->keys); i++) {   // S19: the passed keys, the waited one, then RETURN, LEFT, <- (T307 D4: the core app names ESC <-)
+        if (tour_key_words(tree_, area_, s.allow[i], w, sizeof(w))[0]) {
+            o += snprintf(v->keys + o, sizeof(v->keys) - o, "%s    ", w);
+        }
+    }
+    char first[32] = "";
+    for (int i = 0; i < s.nwait && o < (int)sizeof(v->keys); i++) {
+        if (tour_key_words(tree_, area_, s.wait[i], w, sizeof(w))[0]) {
+            o += snprintf(v->keys + o, sizeof(v->keys) - o, "%s    ", w);
+            if (!first[0]) {
+                const char *sp = strchr(w, ' ');
+                snprintf(first, sizeof(first), "%s", w);
+                if (sp) {
+                    first[sp - w] = 0;                              // "RIGHT change" -> "RIGHT"
+                }
+            }
+        }
+    }
+    if (o < (int)sizeof(v->keys)) {
+        snprintf(v->keys + o, sizeof(v->keys) - o, "RETURN %s    LEFT back    <- ends", s.type == TT_DO ? "skip" : "next");
+    }
+    if (s.hint[0]) {
+        snprintf(v->hint, sizeof(v->hint), "%s", s.hint);
+    } else if (s.type == TT_DO && first[0]) {
+        snprintf(v->hint, sizeof(v->hint), "Press %s to go on, or RETURN to skip this step.", first);
+    } else {
+        snprintf(v->hint, sizeof(v->hint), "RETURN goes on, LEFT goes back, <- ends the tour.");
+    }
+    return true;
 }

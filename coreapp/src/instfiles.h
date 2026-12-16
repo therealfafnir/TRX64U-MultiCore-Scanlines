@@ -19,8 +19,15 @@
 // cannot be written (read only card) or the record is damaged (*why, when given, says which); a record of 0 bytes gives 0.
 int instfiles_install(CoreFs *fs, CorSource &src, uint32_t rec_off, uint32_t rec_size, const char *folder, const char **why = 0);
 
+// T299 D13: the bytes of one file of the record by its path (relative to the core's folder, as the record holds it) into buf. Its length; -1 when the record has no
+// such file, -2 when the record is damaged or the file is longer than cap. Nothing is written.
+int instfiles_find(CorSource &src, uint32_t rec_off, uint32_t rec_size, const char *rel, uint8_t *buf, uint32_t cap);
+
 // The same for the running core: opens ctx->cor_path, takes record 8 if the bundle is this core's, checks its SHA-256, and installs into the core's folder
 // (corefolder.h). Returns the number written, -1 on an error, 0 when there is no bundle or no record. Logs "[core] <id>: N file(s) written to <folder>".
 int core_files_install(CoreCtx *c);
+// T299 D13: one file of the running core's record 8 (its .cor at ctx->cor_path, the bundle of this core, the record's SHA-256 checked): instfiles_find's answer;
+// -1 also when there is no bundle or no record.
+int core_file_from_cor(CoreCtx *c, const char *rel, uint8_t *buf, uint32_t cap);
 
 #endif

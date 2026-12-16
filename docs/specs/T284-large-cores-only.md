@@ -152,7 +152,7 @@ Each row is ticked with the commit that does it.
 | D1 | `docs/adr/0065-large-cores-only-from-0-4.md` + `README.md` | the decision | 2026-12-04 |
 | D2 | ADR-0055 (ICAP load), ADR-0063 (pb_l1 grows) | marked superseded for 0.4.x | 2026-12-04 |
 | D3 | ADR-0058, ADR-0059, ADR-0061 | IPROG for every core; picture path and video out without the partition | |
-| D4 | `docs/dev/core-guide.md` | the DFX/large choice becomes "large"; note of #233 at the top | 2026-12-04 (note) |
+| D4 | `docs/dev/core-guide.md` | the DFX/large choice becomes "large"; note of #233 at the top | 2026-12-04 (note); 2026-12-15 (guide: large cores only, DFX sections removed, core-example as the start) |
 | D5 | `docs/dev/core-app-guide.md`, `docs/dev/boundary-trx64u.md` | partial paths | |
 | D6 | `docs/layering-map.md` | layer 2 as a partition goes | |
 | D7 | `docs/manual/` 03, 04, 05, 08, 09, 11, 13, 16 | partial cores, "Reload core", swap; with the 0.4.x release | |

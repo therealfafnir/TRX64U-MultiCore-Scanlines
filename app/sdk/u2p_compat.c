@@ -406,7 +406,7 @@ static int c_dir(const char *path, int (*cb)(void *ctx, const char *name, uint32
     return U2P_OK;
 }
 
-/* media.reset: the operation "machine.warm_reset" through the root's registry. The OpResult is the base's (ops.h: code, more, msg 240, ndata, data 256 = 508 bytes); a C
+/* media.reset: the operation "machine.warm_reset" through the root's registry. The OpResult is the base's (ops.h: code, more, msg 240, queue_full, ndata, data 256 = 508 bytes); a C
    application has only its name, so the call gets room for it. */
 static int c_reset(void)
 {

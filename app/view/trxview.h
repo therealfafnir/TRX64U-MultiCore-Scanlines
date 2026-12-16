@@ -75,6 +75,17 @@ struct TrxRoute {
 #define TRX_CHIPS_MAX 4
 struct TrxChip { const char *label; uint32_t tone; };
 
+// T239.6 row 0: the host application's frame as a variant of the shell (hostui.cc is the only caller). The rail has no tab strip: five areas of
+// 38 px items with a key box and an accent bar, the top bar carries a second brand word (TrxShellInfo::section) and the host's own chip set in a
+// holder at the right, the foot is a left-aligned legend (one line cut with dots, two lines wrapped on a compact canvas) that the caller
+// writes through trx_host_foot_set(). Colours and fonts are the host's (surface panel, Montserrat), not the skin's.
+#define TRX_HOST_CHIPS_MAX 8
+struct TrxHostLook {
+    int nav_w;                       // the rail's width on a compact canvas (as wide as its longest name needs); 170 on the full canvas
+    struct { const char *label; bool ok; } chips[TRX_HOST_CHIPS_MAX];   // the first one stands rightmost
+    uint8_t nchips;
+};
+
 struct TrxShellInfo {
     const char *product;             // "TRX64"
     const char *section;             // "/ UI", "/ BOOT"
@@ -83,6 +94,7 @@ struct TrxShellInfo {
     uint8_t nchips;
     const char *footer_left;         // "R/S  CLOSE"
     const char *footer_right;        // "F1-F8 AREA  1-5 TAB  R/S CLOSE"
+    const TrxHostLook *host;         // null: the core application's frame; set: the host's variant (above)
 };
 
 // Draws the frame on `scr` and returns the content pane, whose origin is its own (0,0). The caller fills
@@ -93,6 +105,15 @@ struct TrxShellInfo {
 // is the difference between redrawing 960 x 540 and redrawing the list. The core application's menu used
 // to feel slow for exactly this kind of reason (T93 5.14).
 lv_obj_t *trx_shell(lv_obj_t *scr, const TrxShellInfo &info, const TrxRoute &route, int area, int tab);
+
+// The host variant's parts, for the caller's own writers and probes (null while no host frame stands). The rail items are restyled in place, the
+// chips holder and the foot label are kept for the life of the frame.
+lv_obj_t *trx_host_nav_item(int i);
+lv_obj_t *trx_host_chips_box(void);
+lv_obj_t *trx_host_foot_label(void);
+// Writes a legend into the host's foot label (any label made by the variant): on the compact canvas a line that is wider than the foot breaks between two keys
+// (four spaces), never inside a phrase; the label's width follows its text.
+void trx_host_foot_set(lv_obj_t *l, const char *s);
 
 // How often the frame was rebuilt rather than kept. For the benches; it only ever grows.
 uint32_t trx_shell_frames(void);
@@ -107,6 +128,9 @@ int trx_content_h(void);
 bool trx_strip_probe(int *right, int *room, int *ntabs);                         // bench: where the last tab of the strip ends, the strip's width, the tab count (false: no strip)
 bool trx_nav_probe(int i, int *label_end, int *label_room, int *key_x);   // bench: the rail item i's label text end, the label's room, the key's x
 bool trx_foot_probe(char *txt, int n, int *text_w);                      // bench: the legend as drawn and its text's width
+// T299 P6: where the rail item of area i (the route's order) and the tab at place i of the strip stand on the screen (a core's tour marks them); false: not drawn
+bool trx_nav_rect(int i, int *x, int *y, int *w, int *h);
+bool trx_tab_rect(int i, int *x, int *y, int *w, int *h);
 
 // ---- rows: the flat list both prototypes use everywhere ----------------------------------------------
 struct TrxRow {
@@ -215,6 +239,62 @@ int trx_setting_row_h(void);                  // the height without the 1 px gap
 // A label at the left, a value at the right (the MACHINE panel of the C64 screen). Returns the y of the next one.
 int trx_kv_row(lv_obj_t *par, int x, int y, int w, const char *label, const char *value, TrxTone tone);
 
+// A list row of text cells at fixed columns (the host's Cores and ROMs page: a proportional font does not line up with spaces). Cell k is a
+// one-line label at x + col_x[k], as wide as its text at most up to the row's right edge; the cells are children of `par`, no frame.
+#define TRX_CELLS_MAX 4
+struct TrxCells {
+    lv_obj_t *cell[TRX_CELLS_MAX];
+    int n;
+};
+void trx_cells_build(TrxCells *c, lv_obj_t *par, int x, int y, int w, const int *col_x, int n, const lv_font_t *font, uint32_t color);
+void trx_cells_set(TrxCells *c, int k, const char *text);       // in place; the label keeps its width to the text's (T101)
+void trx_cells_color(TrxCells *c, int k, uint32_t color);
+
+// ---- the host's look of the key/value panel and of the value-box row (T239.6 D19: the F7 network page, the F8 settings and WiFi pages) ----------
+// A variant of trx_kv_row / trx_setting_row, not a replacement: the core applications keep theirs. Labels that change while the view stays are as wide as
+// their text (at most their room), the way the host has always drawn them: trx_lbl_fit() sets the room (kept in the label's user data), trx_lbl_set()
+// writes a text and narrows the label to it, trx_lbl_col() a colour (only when it differs).
+lv_obj_t *trx_lbl_fit(lv_obj_t *l, int maxw);
+void trx_lbl_set(lv_obj_t *l, const char *s);
+void trx_lbl_col(lv_obj_t *l, uint32_t col);
+void trx_lbl_hide(lv_obj_t *o, bool hidden);
+lv_obj_t *trx_line1(lv_obj_t *l);                              // a label of one line: as high as its font's line, a wider text ends in dots
+void trx_lbl_set_mid(lv_obj_t *l, const char *s);            // a file name cut in the middle ("Long na...me.cor") to the label's room
+
+// ---- the page of a host-style view (T239.6 D19): head, lines, the selection strips, the info panel, the confirm panel -------------------------
+// The geometry is the caller's; fonts are the host's (title 24, text 16, small 14), colours the theme's ink / muted / surface / accent.
+lv_obj_t *trx_page_title(lv_obj_t *p, int x, int y, const char *s);                  // the page's title
+lv_obj_t *trx_page_sub(lv_obj_t *p, int x, int y, int w, const char *s, bool compact);   // the explanatory line: in compact one line as wide as the column (dots), else its own width
+lv_obj_t *trx_page_line(lv_obj_t *p, int x, int y, int w);                           // a one-line muted label written by trx_lbl_set (a note, a status or head line)
+lv_obj_t *trx_page_pos(lv_obj_t *p, int x, int y, int w);                            // "a-b of n", right-aligned in its w
+lv_obj_t *trx_page_hint(lv_obj_t *p, int x, int y, const char *s);                   // a muted text line in the text font (an empty list's hint)
+lv_obj_t *trx_page_box(lv_obj_t *p, int x, int y, int w, int h);                     // a page's container in the background colour
+// The selection of a row: four strips (a frame `t` thick, a bar `bar` wide on the left) in `col`, built hidden; shown and hidden by trx_marks_show.
+void trx_marks_build(lv_obj_t **mk, lv_obj_t *par, int x, int y, int w, int h, uint32_t col, int t, int bar);
+void trx_marks_show(lv_obj_t **mk, bool on);
+// A framed panel of n one-line ink labels at x 12, the first at y 8, `pitch` apart, each written by trx_lbl_set.
+lv_obj_t *trx_info_panel(lv_obj_t *p, int x, int y, int w, int h, lv_obj_t **lines, int n, int pitch);
+// A confirm panel over the screen: title, text and a key hint, w x h at (x, y) with an accent frame, hidden (shown through TrxPage).
+struct TrxConfirm { lv_obj_t *root, *title, *text, *hint; };
+void trx_confirm_build(TrxConfirm *c, lv_obj_t *par, int x, int y, int w, int h, const char *hint);
+
+// The key/value panel: a bordered surface, one small muted label at the left and one value label at the column vx of each of `n` lines. The geometry
+// (pitch, first line, label column) is the host's and follows trx_compact(). `vals` gets the n value labels (room set; colours as `tones`: 0 ink, else the colour);
+// the labels' texts are written by trx_lbl_set(). Returns the panel; trx_kvp_h() is its height.
+lv_obj_t *trx_kvp(lv_obj_t *par, int x, int y, int w, int n, const char *const *labels, const uint32_t *tones, lv_obj_t **vals);
+int trx_kvp_h(int n);
+
+// The value-box row: a bordered box with its name at x 14 (nw wide) and its value at vx (vw wide), both one line, and the selection strips (a frame and a bar at the left; hidden).
+// `marks_first`: the strips are drawn under the labels (the settings list: a descender of the last row is not hidden by the frame), otherwise over them.
+struct TrxBoxRow { lv_obj_t *box, *name, *val, *mk[4]; };
+void trx_brow(lv_obj_t *par, int x, int y, int w, int h, int ty, int nw, int vx, int vw, const char *name, bool marks_first, TrxBoxRow *r);
+void trx_brow_select(TrxBoxRow *r, bool on);
+
+// The help area under a list: an info text that wraps (up to four lines at 480p) and a one-line note in its place, at the same y under the `n` rows that are shown.
+struct TrxHelp { lv_obj_t *help, *note; int top, pitch, y; };
+void trx_help(lv_obj_t *par, int x, int w, int top, int pitch, int first_y, TrxHelp *h);
+void trx_help_place(TrxHelp *h, int nrows);
+
 // ui_button.xml: secondary (outlined), primary (violet), warn (amber outline); `disabled` is the greyed one. Focusable like a row.
 enum TrxBtnStyle { TB_SECONDARY = 0, TB_PRIMARY, TB_WARN };
 int trx_btn_w(const char *label, char key = 0);
@@ -246,6 +326,43 @@ TrxWindow trx_window_h(int total, int sel, int first, int room, int (*h)(int idx
 // T167: a progress bar of two boxes (track, fill); trx_pbar_set() changes only the fill. Not lv_bar: see trxview.cc.
 lv_obj_t *trx_pbar(lv_obj_t *par, int x, int y, int w, int h, uint32_t track, uint32_t fill);
 void trx_pbar_set(lv_obj_t *bar, int value, int range);
+
+// ---- the flow page (T239.6 row 18): the page every host flow draws (rename, convert, restore, update, format, copy, ...) ------------------------
+// A scrim over the content area with a framed box in it, sized to its lines and centred: title, up to TRX_FLOW_LINES toned lines, a percentage right-aligned
+// on the last line, an input box, a bar, a message and the key line (the page's keys, one blank line under what it says). The page is data (TrxFlowData);
+// a new page (title, frame, input, bar being there, a line's tone) is one TrxPage on the scrim, a tick changes the labels in place.
+#define TRX_FLOW_LINES 8
+#define TRX_FLOW_TYPED 28
+struct TrxFlowData {
+    char title[72];
+    uint32_t border;                 // the frame colour
+    char line[TRX_FLOW_LINES][124];
+    uint32_t lcol[TRX_FLOW_LINES];   // the colour of each line
+    bool input;
+    char typed[TRX_FLOW_TYPED];
+    char msg[124];
+    uint32_t mcol;
+    int bar;                         // -1 = hidden, else 0..100
+    char hint[124];                  // the key line
+    char pct[16];                    // "37 %", right-aligned on the last line
+    bool hint_foot;                  // the keys are not repeated at the end of the box (the footer says them)
+};
+struct TrxFlowPage {
+    lv_obj_t *root, *box, *title, *l[TRX_FLOW_LINES], *pctl, *inbox, *in, *msg, *bar, *key;
+    int w, pitch, h;                                // the box's width, the lines' pitch, the scrim's height
+    bool up;
+    uint32_t border_shown;
+    TrxFlowData shown;
+};
+// Built in steps, one each (a step of the lazy build stays short): trx_flow_build makes the scrim (x, y, w, h: the content area), the box
+// (box_w wide, box_h its first height) and the title; trx_flow_build_line the line i (0 .. TRX_FLOW_LINES - 1, `pitch` apart); trx_flow_build_rest the rest.
+void trx_flow_build(TrxFlowPage *p, int x, int y, int w, int h, int box_w, int pitch, int box_h);
+void trx_flow_build_line(TrxFlowPage *p, int i);
+void trx_flow_build_rest(TrxFlowPage *p);
+bool trx_flow_is_new(const TrxFlowPage *p, const TrxFlowData &d);      // true: the page changes (title, frame, input, bar, a tone), not only a tick
+void trx_flow_apply(TrxFlowPage *p, const TrxFlowData &d);              // draws it (a new page through TrxPage); the caller runs the LVGL handler
+void trx_flow_hide(TrxFlowPage *p);
+void trx_flow_forget(TrxFlowPage *p);                                   // the screen was cleaned: zeroes the page, the next draw is a new page
 
 // T167: the parent of every panel drawn over the screen (progress pages, questions, the splash). Not lv_layer_top(): see trxview.cc.
 // trx_overlay_gen() moves when the container is deleted (a frame rebuild with lv_obj_clean(scr) deletes it with its panels) and when it is made again.
@@ -297,5 +414,46 @@ void trx_find_hide(void);
 bool trx_find_up(void);
 // bench: where the panel's rows end (x of the label column's right edge) and the first row's text width, to see that nothing overflows
 bool trx_find_probe(int *panel_x, int *panel_w, int *panel_bottom);
+
+// ---- the questions (T239.6 D19): one component for what the host asks and arms --------------------------------------------------------------------
+// A question is a line (the note slot or a page's head line: its text in a tone) and the key bar (the legend of its keys); the caller names the variant by what it
+// passes: "RETURN yes, any other key no" (F3 replace, F8 power), "Y yes, RETURN or any key no" (the .txp register question), "Y only, twice" (the two delete
+// questions of Cores and ROMs, tones warn then bad), the arm note (the first of DEL DEL / F F: the note says what the second key does, tone as the caller
+// gives it). The picture question is a box (trx_qbox_*). Labels are one-line labels as wide as their text (trx_lbl_fit / trx_lbl_set).
+// The question's line: text and tone colour.
+void trx_question_line(lv_obj_t *line, const char *text, uint32_t col);
+// The question's key bar. A compact canvas has a two-line bar: a line breaks between two keys (four blanks), never inside a phrase; `maxw` is the width a line may take.
+void trx_lbl_keys(lv_obj_t *bar, const char *keys, bool compact, int maxw);
+// The picture question (T164 Q7): a box in the middle of the content: the title, two lines, a blank, the keys. Built hidden; shown with the seconds left.
+struct TrxQBox { lv_obj_t *root, *title, *l0, *l1, *keys; };
+void trx_qbox_build(TrxQBox *b, int cw);                             // under trx_overlay(), hidden; as wide as 560 or cw - 40
+void trx_qbox_show(TrxQBox *b, int cw, int ch, const char *title, const char *l0, const char *l1, const char *keys);   // a second call only changes the two lines
+void trx_qbox_hide(TrxQBox *b);
+bool trx_qbox_up(const TrxQBox *b);
+
+// ---- the start panel (T239.6 D19 row 21): the steps of a core start, one bar over the whole start, the stop hint ---------
+// Resident on the overlay container, hidden until opened. The two build steps are one each (an area is built step by step, a step is one pass of the loop).
+// trx_start_open / trx_start_update change labels only; the bar's row stays while a step changes (TrxPage keep).
+struct TrxStartPanel {
+    lv_obj_t *root, *title, *text, *pct, *bar, *hint, *err;
+};
+void trx_start_build(TrxStartPanel *p, int step);                       // step 0: the panel and its title, step 1: line, number, bar, hint, error line
+void trx_start_forget(TrxStartPanel *p);                                // the objects are gone with the frame
+void trx_start_open(TrxStartPanel *p, const char *title, const char *text, const char *hint);   // shown at 0 percent
+void trx_start_step(TrxStartPanel *p, const char *text, const char *hint);                      // a new step: line and hint together, one page change
+void trx_start_text(TrxStartPanel *p, const char *text);                                        // the line changes within a step: one label
+void trx_start_bar(TrxStartPanel *p, int pct);                                                  // the number beside the line and the bar's fill
+void trx_start_error(TrxStartPanel *p, const char *text);                                      // the failure line under the hint
+void trx_start_close(TrxStartPanel *p);
+int trx_start_bar_px(const TrxStartPanel *p, int *track_w);              // bench: the fill in pixels (0: hidden) and the track's width
+
+// ---- the colour test (row 24): swatches with their RGB, a text line, and a full-screen layer for the pattern the display is checked with ----
+// 'r' 'g' 'b' 'k': a solid screen; 'v' / 'h': red lines every second column / row on black; anything else: nothing (the layer hidden).
+struct TrxColorTest {
+    lv_obj_t *screen, *layer;
+};
+#define TRX_COLORTEST_STEPS 6                                            // build steps: the screen, four of swatches, the text and the layer
+void trx_colortest_build(TrxColorTest *c, lv_obj_t *par, int step, const char *text);   // a step needs the earlier ones; the screen is made hidden
+void trx_colortest_pattern(TrxColorTest *c, char pat);
 
 #endif

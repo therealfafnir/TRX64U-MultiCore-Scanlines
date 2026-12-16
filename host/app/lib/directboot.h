@@ -68,13 +68,14 @@ bool directboot_setup_due(bool (*due)(void), bool (*mark)(void));
 // tests/hostapp/test_directboot.cc drives the very loop the host application runs with a fake clock and a fake medium.
 #define DB_POLL_MS  50
 #define DB_GRACE_MS 1500
+#define DB_MEDIUM_WAIT_MS 30000     // the limit at power-on (hostui.cc BOOT_WAIT_MS; T304: the settings seesaw waits for the medium of the core that ran last up to it, cfgseesaw_board.cc)
 
 struct DbEnv {
     uint32_t (*now)(void *ctx);                  // ms
     void (*sleep)(void *ctx, uint32_t ms);       // also samples the menu keys
     DbDefault (*look)(void *ctx);                // the cheap look at the default (hostui.cc direct_default_state)
     bool (*root_listed)(void *ctx);              // the default's medium (first path component) is in the root listing
-    bool (*key_held)(void *ctx);                 // C= or fire
+    bool (*key_held)(void *ctx);                 // C= or fire (the direct boot); the settings seesaw's wait: RUN/STOP or ESC on the start panel, C= or fire in a direct start
     void (*waiting)(void *ctx, bool on);         // on: put "waiting for <medium>" up, off: back to the start line
     void *ctx;
 };

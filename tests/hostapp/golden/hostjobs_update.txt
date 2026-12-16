@@ -78,10 +78,10 @@ page|Updating the host and the host app|host|l0=ok:Check the file   done|l1=ok:W
 page|Updating the host and the host app|host|l0=ok:Check the file   done|l1=ok:Write the host app   done|l2=ok:Write the host   done|l3=ink:Read back and compare   ...|l5=muted:Checking|msg=warn:|bar=95|pct=95 %|hint=No key stops this    do not switch the power off
 page|Updating the host and the host app|host|l0=ok:Check the file   done|l1=ok:Write the host app   done|l2=ok:Write the host   done|l3=ink:Read back and compare   ...|l5=muted:Checking|msg=warn:|bar=97|pct=97 %|hint=No key stops this    do not switch the power off
 log|[host] update write: ok after 0 ms (21 e
-page|Update written|ok|l0=ok:Written and verified: the host and the host app.|l2=ink:Restarting in 5 s to start the new version.|l3=muted:Took 0 s. Boot menu, cores and settings were not touched.|msg=-:|bar=-1|pct=|hint=any key restarts now
-page|Update written|ok|l0=ok:Written and verified: the host and the host app.|l2=ink:Restarting the board now.|l3=muted:Took 0 s. Boot menu, cores and settings were not touched.|msg=-:|bar=-1|pct=|hint=
+page|Update written|ok|l0=ok:Written and verified: the host and the host app.|l2=ink:Restarting in 5 s to start the new version.|l3=muted:Took 0 s. Boot menu, cores and settings were not touched. The next start shows what is new.|msg=-:|bar=-1|pct=|hint=any key restarts now
+page|Update written|ok|l0=ok:Written and verified: the host and the host app.|l2=ink:Restarting the board now.|l3=muted:Took 0 s. Boot menu, cores and settings were not touched. The next start shows what is new.|msg=-:|bar=-1|pct=|hint=
 log|[host] power cycle not done: no control 
-page|Update written|ok|l0=ok:Written and verified: the host and the host app.|l1=warn:The restart did not happen: no control module.|l2=ink:Switch the power off and on to start the new version.|l3=muted:Took 0 s. Boot menu, cores and settings were not touched.|msg=-:|bar=-1|pct=|hint=any key returns to the File Browser
+page|Update written|ok|l0=ok:Written and verified: the host and the host app.|l1=warn:The restart did not happen: no control module.|l2=ink:Switch the power off and on to start the new version.|l3=muted:Took 0 s. Boot menu, cores and settings were not touched. The next start shows what is new.|msg=-:|bar=-1|pct=|hint=any key returns to the File Browser
 flash|erase bit=3 app=18 rest=0|program bit=48 app=274 rest=0
 result|ok
 case app_only_host_equal
@@ -153,10 +153,10 @@ page|Updating the host app|host|l0=ok:Check the file   done|l1=ok:Write the host
 page|Updating the host app|host|l0=ok:Check the file   done|l1=ok:Write the host app   done|l2=muted:Write the host   not needed, unchanged|l3=ink:Read back and compare   ...|l5=muted:Checking|msg=warn:|bar=94|pct=94 %|hint=No key stops this    do not switch the power off
 page|Updating the host app|host|l0=ok:Check the file   done|l1=ok:Write the host app   done|l2=muted:Write the host   not needed, unchanged|l3=ink:Read back and compare   ...|l5=muted:Checking|msg=warn:|bar=97|pct=97 %|hint=No key stops this    do not switch the power off
 log|[host] update write: ok after 0 ms (18 e
-page|Update written|ok|l0=ok:Written and verified: the host app.|l1=muted:Not written again, the flash held it already: the host.|l3=ink:Restarting in 5 s to start the new version.|l4=muted:Took 0 s. Boot menu, cores and settings were not touched.|msg=-:|bar=-1|pct=|hint=any key restarts now
-page|Update written|ok|l0=ok:Written and verified: the host app.|l1=muted:Not written again, the flash held it already: the host.|l3=ink:Restarting the board now.|l4=muted:Took 0 s. Boot menu, cores and settings were not touched.|msg=-:|bar=-1|pct=|hint=
+page|Update written|ok|l0=ok:Written and verified: the host app.|l1=muted:Not written again, the flash held it already: the host.|l3=ink:Restarting in 5 s to start the new version.|l4=muted:Took 0 s. Boot menu, cores and settings were not touched. The next start shows what is new.|msg=-:|bar=-1|pct=|hint=any key restarts now
+page|Update written|ok|l0=ok:Written and verified: the host app.|l1=muted:Not written again, the flash held it already: the host.|l3=ink:Restarting the board now.|l4=muted:Took 0 s. Boot menu, cores and settings were not touched. The next start shows what is new.|msg=-:|bar=-1|pct=|hint=
 log|[host] power cycle not done: no control 
-page|Update written|ok|l0=ok:Written and verified: the host app.|l1=muted:Not written again, the flash held it already: the host.|l2=warn:The restart did not happen: no control module.|l3=ink:Switch the power off and on to start the new version.|l4=muted:Took 0 s. Boot menu, cores and settings were not touched.|msg=-:|bar=-1|pct=|hint=any key returns to the File Browser
+page|Update written|ok|l0=ok:Written and verified: the host app.|l1=muted:Not written again, the flash held it already: the host.|l2=warn:The restart did not happen: no control module.|l3=ink:Switch the power off and on to start the new version.|l4=muted:Took 0 s. Boot menu, cores and settings were not touched. The next start shows what is new.|msg=-:|bar=-1|pct=|hint=any key returns to the File Browser
 flash|erase bit=0 app=18 rest=0|program bit=0 app=274 rest=0
 result|ok
 case nothing_to_write
@@ -249,10 +249,10 @@ page|Updating the host and the host app|host|l0=ok:Check the file   done|l1=ok:W
 page|Updating the host and the host app|host|l0=ok:Check the file   done|l1=ok:Write the host app   done|l2=ok:Write the host   done|l3=ink:Read back and compare   ...|l5=muted:Checking|msg=warn:|bar=95|pct=95 %|hint=No key stops this    do not switch the power off
 page|Updating the host and the host app|host|l0=ok:Check the file   done|l1=ok:Write the host app   done|l2=ok:Write the host   done|l3=ink:Read back and compare   ...|l5=muted:Checking|msg=warn:|bar=97|pct=97 %|hint=No key stops this    do not switch the power off
 log|[host] update write: ok after 0 ms (21 e
-page|Update written|ok|l0=ok:Written and verified: the host and the host app.|l1=muted:No core on the media needs a rebuild.|l3=ink:Restarting in 5 s to start the new version.|l4=muted:Took 0 s. Boot menu, cores and settings were not touched.|msg=-:|bar=-1|pct=|hint=any key restarts now
-page|Update written|ok|l0=ok:Written and verified: the host and the host app.|l1=muted:No core on the media needs a rebuild.|l3=ink:Restarting the board now.|l4=muted:Took 0 s. Boot menu, cores and settings were not touched.|msg=-:|bar=-1|pct=|hint=
+page|Update written|ok|l0=ok:Written and verified: the host and the host app.|l1=muted:No core on the media needs a rebuild.|l3=ink:Restarting in 5 s to start the new version.|l4=muted:Took 0 s. Boot menu, cores and settings were not touched. The next start shows what is new.|msg=-:|bar=-1|pct=|hint=any key restarts now
+page|Update written|ok|l0=ok:Written and verified: the host and the host app.|l1=muted:No core on the media needs a rebuild.|l3=ink:Restarting the board now.|l4=muted:Took 0 s. Boot menu, cores and settings were not touched. The next start shows what is new.|msg=-:|bar=-1|pct=|hint=
 log|[host] power cycle not done: no control 
-page|Update written|ok|l0=ok:Written and verified: the host and the host app.|l1=muted:No core on the media needs a rebuild.|l2=warn:The restart did not happen: no control module.|l3=ink:Switch the power off and on to start the new version.|l4=muted:Took 0 s. Boot menu, cores and settings were not touched.|msg=-:|bar=-1|pct=|hint=any key returns to the File Browser
+page|Update written|ok|l0=ok:Written and verified: the host and the host app.|l1=muted:No core on the media needs a rebuild.|l2=warn:The restart did not happen: no control module.|l3=ink:Switch the power off and on to start the new version.|l4=muted:Took 0 s. Boot menu, cores and settings were not touched. The next start shows what is new.|msg=-:|bar=-1|pct=|hint=any key returns to the File Browser
 flash|erase bit=3 app=18 rest=0|program bit=45 app=274 rest=0
 result|ok
 case cancel_first_question
@@ -425,10 +425,10 @@ page|Updating the host and the host app|host|l0=ok:Check the file   done|l1=ok:W
 page|Updating the host and the host app|host|l0=ok:Check the file   done|l1=ok:Write the host app   done|l2=ok:Write the host   done|l3=ink:Read back and compare   ...|l5=muted:Checking|msg=warn:|bar=95|pct=95 %|hint=No key stops this    do not switch the power off
 page|Updating the host and the host app|host|l0=ok:Check the file   done|l1=ok:Write the host app   done|l2=ok:Write the host   done|l3=ink:Read back and compare   ...|l5=muted:Checking|msg=warn:|bar=97|pct=97 %|hint=No key stops this    do not switch the power off
 log|[host] update write: ok after 0 ms (21 e
-page|Update written|ok|l0=ok:Written and verified: the host and the host app.|l2=ink:Restarting in 5 s to start the new version.|l3=muted:Took 0 s. Boot menu, cores and settings were not touched.|msg=-:|bar=-1|pct=|hint=any key restarts now
-page|Update written|ok|l0=ok:Written and verified: the host and the host app.|l2=ink:Restarting the board now.|l3=muted:Took 0 s. Boot menu, cores and settings were not touched.|msg=-:|bar=-1|pct=|hint=
+page|Update written|ok|l0=ok:Written and verified: the host and the host app.|l2=ink:Restarting in 5 s to start the new version.|l3=muted:Took 0 s. Boot menu, cores and settings were not touched. The next start shows what is new.|msg=-:|bar=-1|pct=|hint=any key restarts now
+page|Update written|ok|l0=ok:Written and verified: the host and the host app.|l2=ink:Restarting the board now.|l3=muted:Took 0 s. Boot menu, cores and settings were not touched. The next start shows what is new.|msg=-:|bar=-1|pct=|hint=
 log|[host] power cycle not done: no control 
-page|Update written|ok|l0=ok:Written and verified: the host and the host app.|l1=warn:The restart did not happen: no control module.|l2=ink:Switch the power off and on to start the new version.|l3=muted:Took 0 s. Boot menu, cores and settings were not touched.|msg=-:|bar=-1|pct=|hint=any key returns to the File Browser
+page|Update written|ok|l0=ok:Written and verified: the host and the host app.|l1=warn:The restart did not happen: no control module.|l2=ink:Switch the power off and on to start the new version.|l3=muted:Took 0 s. Boot menu, cores and settings were not touched. The next start shows what is new.|msg=-:|bar=-1|pct=|hint=any key returns to the File Browser
 flash|erase bit=3 app=22 rest=0|program bit=48 app=313 rest=0
 result|ok
 case write_fails_and_leave

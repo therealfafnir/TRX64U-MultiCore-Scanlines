@@ -1,6 +1,14 @@
 #include "exec.h"
+#include <stddef.h>
 #include <stdio.h>
 #include <string.h>
+
+// T312 (fourth review 1): base 4.2 put OpResult::queue_full into the padding after msg, so an OpResult a library of base 4.1 hands the base (api->ops->call) has the
+// same size and the same places. This file is built into the rv32 image and the Mac tests: a change of the layout stops both builds. Here, not in ops.h: the header's
+// text is in the lock hash of base 4.2.
+static_assert(sizeof(OpResult) == 508 && offsetof(OpResult, more) == 4 && offsetof(OpResult, msg) == 5 && offsetof(OpResult, queue_full) == 245 &&
+                  offsetof(OpResult, ndata) == 248 && offsetof(OpResult, data) == 252,
+              "OpResult layout of base 4.1");
 
 Executor::Executor(OsPort *os, CoreLock *lock, const OpRegistry *reg, CoreCtx *c)
     : os_(os), lock_(lock), reg_(reg), c_(c), qmutex_(os->mutex_new()), wake_(os->sem_new()), head_(0), count_(0), nfree_(EXEC_SLOTS),
@@ -70,6 +78,7 @@ void Executor::execute(Slot &s)
 
 int Executor::call(const char *name, const OpIn *in, int nin, OpResult *r)
 {
+    r->queue_full = false;
     const OpDef *d = reg_->find_op(name);
     if (!d) {
         return reg_->call(c_, name, in, nin, r);                  // names the missing operation
@@ -95,6 +104,7 @@ int Executor::call(const char *name, const OpIn *in, int nin, OpResult *r)
     if (!nfree_) {
         os_->unlock(qmutex_);
         snprintf(r->msg, sizeof(r->msg), "%s: the executor queue is full", name);
+        r->queue_full = true;                                    // T312 (third review 2): not queued, the handler did not run; a caller may make the same call again
         return r->code = OPE_BUSY;
     }
     uint8_t si = free_[--nfree_];

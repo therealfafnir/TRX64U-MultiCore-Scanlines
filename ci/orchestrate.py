@@ -25,6 +25,8 @@ ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 import plan as P  # noqa: E402
 
+REMOTE_WF = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/\.github/workflows/[A-Za-z0-9_.-]+\.ya?ml@[0-9a-f]{40}")
+
 TABLE = os.environ.get("ORCH_TABLE") or os.path.join(HERE, "children.txt")   # ORCH_TABLE: the tests' controls
 WF = os.environ.get("ORCH_WORKFLOWS") or os.path.join(ROOT, ".github", "workflows")
 
@@ -253,8 +255,11 @@ def check():
             for n in [need] if isinstance(need, str) else need:
                 if n not in jobs:
                     errs.append("matrix.yml: job %s needs %s, which does not exist" % (jn, n))
-            if "uses" in j and not os.path.exists(os.path.join(ROOT, j["uses"])):
+            if "uses" in j and j["uses"].startswith("./") and not os.path.exists(os.path.join(ROOT, j["uses"])):
                 errs.append("matrix.yml: job %s uses %s, which does not exist" % (jn, j["uses"]))
+            elif "uses" in j and not j["uses"].startswith("./") and not REMOTE_WF.fullmatch(j["uses"]):
+                # another repository's workflow (the registry's publish-entry.yml, T239.4.5 D13) runs with our secrets: pinned to a commit, never a branch or tag
+                errs.append("matrix.yml: job %s uses %s: another repository's workflow must be pinned to a 40-hex commit" % (jn, j["uses"]))
         # the environments (D1, D14): vivado only in `approve`, builds only in `prerelease` and `sdk-release`
         for jn, j in jobs.items():
             env = j.get("environment")

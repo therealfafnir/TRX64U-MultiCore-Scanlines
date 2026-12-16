@@ -48,6 +48,8 @@ page settings|Settings|UP/DOWN select    LEFT/RIGHT or RETURN change    V pictur
   settings.cores|Cores and ROMs|open|Each core's folder, its ROM files and saves; what belongs to no core and what is there twice. Deletes the files that belong to no core.|SEL
   settings.setup|Setup|open|The setup wizard of the first start: System Mode, the core folders, the ROMs of each core, the boot menu and the configs. RETURN opens it; ESC ends it on any page.|
   settings.report|Bug report|20261030-140510.txt|RETURN writes report/<date-time>.txt on the SD card, else on a USB stick: versions, settings, the cores in the menu and the last log lines. No passwords or keys. The same text is at /v1/report.|
+  settings.power_cycle|Power cycle||RETURN asks first, then the ESP32 control module switches the board off and on, as the power button does. What is running ends.|
+  settings.power_off|Power off||RETURN asks first, then the ESP32 control module switches the board off. What is running ends; the power button starts it again.|
 page settings/wifi|WiFi|UP/DOWN select    LEFT/RIGHT or RETURN change    S AP list    M enter AP    L last AP    D disconnect    F forget    ESC back
   State|Forgetting the stored access points ...|warn
   Connected to|(none)|muted

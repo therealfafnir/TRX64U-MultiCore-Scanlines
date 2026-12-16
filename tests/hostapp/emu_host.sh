@@ -66,9 +66,10 @@ elf_under_test() {   # elf_under_test PROFILE_DIR: the app's ELF under the name 
 # keeps after its first start: the section [Setup] with Wizard=none, as hostcfg_save writes it (tests/updater/fatwrite.py, into the volume the firmware mounts on
 # this machine; an erased one is formatted first, as the firmware does at boot). With the file there, the other stores read their defaults instead of the take-over
 # from the flash page; no flow checks one of their values (the take-over from the erased flash of ci/emu_kit.sh gave the defaults too). Only the flows "T294 first
-# start" and "T294 walk" run the kit's flash as it is.
+# start" and "T294 walk" run the kit's flash as it is. T299 D15.1: [Setup] also holds Version, the version of the host application that ran last; the
+# host plays the update flow once when it differs from its own (none counts), so the file names the version stamped into hostapp_emu.elf above.
 installed_flash() {   # installed_flash OUT.bin
-    cp "$kit/flash.bin" "$1" && python3 -I "$ROOT/tests/updater/fatwrite.py" section "$1" trx/host.cfg Setup Wizard=none > /dev/null
+    cp "$kit/flash.bin" "$1" && python3 -I "$ROOT/tests/updater/fatwrite.py" section "$1" trx/host.cfg Setup Wizard=none "Version=$("$ROOT/ci/version.sh" hostapp)" > /dev/null
 }
 FAIL=0
 

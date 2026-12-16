@@ -29,6 +29,10 @@ int screens_headings(char out[][40], int max);
 // The pane was cleaned behind its back.
 void screens_forget(void);
 
+// T299: the drawn object of the selection (its row, its button) on the screen screens_render drew last, null when that screen shows none (another
+// selection, a viewer, a full screen, a row outside the window): the coach keeps its panel off it (ui.cc co_draw).
+lv_obj_t *screens_sel_obj(MenuCtl &m);
+
 // How often a key was served without building the pane (the bench's number).
 uint32_t screens_cheap_moves(void);
 uint32_t screens_inplace_writes(void);                // T262 P9: renders that wrote the words of the rows in place instead of building the pane

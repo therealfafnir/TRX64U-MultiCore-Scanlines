@@ -52,7 +52,7 @@ The children carry the scenarios. Order by D13 (Alex 2026-11-19: "machst Du eine
 | T239.3 | B | The app core has an API for sub-apps and libraries; trx64u and the drive libraries ride on it, and the SDK ships it | D9, D10; T239.1, T239.2 | [T239.3](done/T239.3-app-core-sdk.md) |
 | T239.4 | C | The host menu lists the central registry over HTTPS, installs a core or a host update from it, and refuses what does not check out | D3, D5-D9; T239.2, T239.3 | [T239.4](T239.4-registry-tls.md) |
 | T239.5 | B | Each core that moved to the SDK is built and tested on a lane of its own, from lint to delivery; since D22 the only pipeline | T239.3 | [T239.5](done/T239.5-core-pipeline.md) |
-| T239.6 | B | The host app is built from the SDK like every core app: its own code is libraries of the host core | T239.3 D6, D10; T239.5 | [T239.6](done/T239.6-host-on-sdk.md) |
+| T239.6 | B | The host app is built from the SDK like every core app: its own code is libraries of the host core | T239.3 D6, D10; T239.5 | [T239.6](T239.6-host-on-sdk.md) |
 
 Each child lists its open questions for Alex in its §3; none is built before they are answered. State 2026-11-19, evening: every
 question of every child is answered (T239.1 D1-D20, T239.2 D1-D5, T239.3 D1-D5, T239.4 D1-D6); T239.1 is the next to build. State 2026-11-27: the work ran A, then B

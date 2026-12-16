@@ -12,17 +12,19 @@ ColecoVision F5/input 3 task:Map buttons, pad 2
 ColecoVision F8/expert 0 fixed:13:Actions
 ColecoVision F8/expert 1 fixed:6:Restart core
 ColecoVision F8/expert 2 fixed:7:Return to host menu
-ColecoVision F8/expert 3 fixed:13:Network
-ColecoVision F8/expert 4 fixed:9:WiFi
-ColecoVision F8/expert 5 fixed:13:Support
-ColecoVision F8/expert 6 fixed:8:Bug report
-ColecoVision F8/expert 7 fixed:17:Keys and help
-ColecoVision F8/expert 8 fixed:13:Reset
-ColecoVision F8/expert 9 fixed:5:Reset to host defaults
-ColecoVision F8/expert 10 fixed:13:Status
-ColecoVision F8/expert 11 info:Build
-ColecoVision F8/expert 12 info:ROMs
-ColecoVision F8/expert 13 info:Libraries
+ColecoVision F8/expert 3 fixed:18:Power cycle
+ColecoVision F8/expert 4 fixed:19:Power off
+ColecoVision F8/expert 5 fixed:13:Network
+ColecoVision F8/expert 6 fixed:9:WiFi
+ColecoVision F8/expert 7 fixed:13:Support
+ColecoVision F8/expert 8 fixed:8:Bug report
+ColecoVision F8/expert 9 fixed:17:Keys and help
+ColecoVision F8/expert 10 fixed:13:Reset
+ColecoVision F8/expert 11 fixed:5:Reset to host defaults
+ColecoVision F8/expert 12 fixed:13:Status
+ColecoVision F8/expert 13 info:Build
+ColecoVision F8/expert 14 info:ROMs
+ColecoVision F8/expert 15 info:Libraries
 Record Core F1/home 0 task:Reset
 Record Core F1/home 1 task:Reload ROMs, reset
 Record Core F1/home 2 task:Task 4
@@ -71,18 +73,22 @@ Record Core F7/hotkeys 3 set:Hotkey volume down
 Record Core F7/hotkeys 4 set:Hotkey reset
 Record Core F7/hotkeys 5 set:Hotkey swap joystick
 Record Core F7/hotkeys 6 set:Hotkey picture mode
-Record Core F7/hotkeys 7 set:Hotkey Do it
+Record Core F7/hotkeys 7 set:Hotkey power cycle
+Record Core F7/hotkeys 8 set:Hotkey power off
+Record Core F7/hotkeys 9 set:Hotkey Do it
 Record Core F8/expert 0 fixed:13:Actions
 Record Core F8/expert 1 fixed:6:Restart core
 Record Core F8/expert 2 fixed:7:Return to host menu
-Record Core F8/expert 3 fixed:13:Network
-Record Core F8/expert 4 fixed:9:WiFi
-Record Core F8/expert 5 fixed:13:Support
-Record Core F8/expert 6 fixed:8:Bug report
-Record Core F8/expert 7 fixed:17:Keys and help
-Record Core F8/expert 8 fixed:13:Reset
-Record Core F8/expert 9 fixed:5:Reset to host defaults
-Record Core F8/expert 10 fixed:13:Status
-Record Core F8/expert 11 info:Build
-Record Core F8/expert 12 info:ROMs
-Record Core F8/expert 13 info:Libraries
+Record Core F8/expert 3 fixed:18:Power cycle
+Record Core F8/expert 4 fixed:19:Power off
+Record Core F8/expert 5 fixed:13:Network
+Record Core F8/expert 6 fixed:9:WiFi
+Record Core F8/expert 7 fixed:13:Support
+Record Core F8/expert 8 fixed:8:Bug report
+Record Core F8/expert 9 fixed:17:Keys and help
+Record Core F8/expert 10 fixed:13:Reset
+Record Core F8/expert 11 fixed:5:Reset to host defaults
+Record Core F8/expert 12 fixed:13:Status
+Record Core F8/expert 13 info:Build
+Record Core F8/expert 14 info:ROMs
+Record Core F8/expert 15 info:Libraries

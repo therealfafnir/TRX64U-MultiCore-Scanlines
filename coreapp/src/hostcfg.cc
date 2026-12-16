@@ -48,44 +48,6 @@ static void ensure_loaded(void)
     text[text_len] = 0;
 }
 
-// The section "[name]" in text[0..len): its first byte (the '[') and the byte after its last line.
-static bool find_section(const char *t, int len, const char *name, int *start, int *end)
-{
-    int p = 0;
-    bool in = false;
-    while (p < len) {
-        int e = p;
-        while (e < len && t[e] != '\n') {
-            e++;
-        }
-        int next = (e < len) ? e + 1 : e;
-        if (t[p] == '[') {
-            if (in) {
-                *end = p;
-                return true;
-            }
-            char head[96];
-            int l = e - p;
-            while (l > 0 && (t[p + l - 1] == '\r' || t[p + l - 1] == ' ')) {
-                l--;
-            }
-            if (l >= 2 && l < (int)sizeof(head) && t[p + l - 1] == ']') {
-                memcpy(head, t + p + 1, l - 2);
-                head[l - 2] = 0;
-                if (!strcasecmp(head, name)) {
-                    *start = p;
-                    in = true;
-                }
-            }
-        }
-        p = next;
-    }
-    if (in) {
-        *end = len;
-    }
-    return in;
-}
-
 static void apply_item(void *user, const char *, const char *key, const char *value)
 {
     ConfigStore *s = (ConfigStore *)user;
@@ -128,7 +90,7 @@ int hostcfg_load(ConfigStore *s)
         return CFG_LOAD_DEFAULT;
     }
     int a, b;
-    if (find_section(text, text_len, s->get_store_name(), &a, &b)) {
+    if (cfgfile_section(text, text_len, s->get_store_name(), &a, &b)) {
         cfgfile_parse(text + a, b - a, apply_item, s);
         printf("host.cfg: '%s' read from the file\n", s->get_store_name());
         return CFG_LOAD_FILE;
@@ -207,7 +169,7 @@ bool hostcfg_save(ConfigStore *s)
     cfgfile_end(sec, SECTION_MAX, &n);
 
     int a, b;
-    if (find_section(text, text_len, s->get_store_name(), &a, &b)) {
+    if (cfgfile_section(text, text_len, s->get_store_name(), &a, &b)) {
         if (text_len - (b - a) + n >= HOSTCFG_MAX) {
             printf("host.cfg: full, section '%s' not saved\n", s->get_store_name());
             return false;

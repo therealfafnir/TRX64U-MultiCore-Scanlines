@@ -47,6 +47,10 @@ module c64_bus_arbiter_c128 (
   input  wire [5:0]  cpu_pout,
   output reg  [5:0]  cpu_pin,
   input  wire        cpu_we,
+  // T306 (#335, VICE zero_store): a write of the 8502 to $0000/$0001 (not a DMA cycle, not the Z80). The 8502 keeps the
+  // byte in its port and does not drive the data bus, but RAM is still selected and written, with what the bus holds from
+  // phi1: the VIC-II's fetch. As TRX64-Ultimate-Kawari 8012854b3 (TRX64-Ultimate PR #30); its turbo path is not built here (NO_TURBO).
+  input  wire        cpu_port_wr,
   input  wire [15:0] cpu_pc,
   input wire         cpu_irq,
   input wire         cpu_nmi,
@@ -406,8 +410,10 @@ always @(*) begin
     /* no-op */
   end else if (reu_dma_we && reu_dma_active && vic_aec)
     bus = reu_dout;
-  else if (cpu_we && !reu_dma_active && vic_aec)
-    bus = cpu_dout;
+  else if (cpu_we && !reu_dma_active && vic_aec) begin
+    if (!cpu_port_wr)
+      bus = cpu_dout;
+  end
   else if (map_cs_mmu_hi && !bus_we && cpu_side)
     // C128 (issue #19): $FF00-$FF04 is decoded from the CPU's address in every clock; without cpu_side a CPU read of $FF00 (the KERNAL's IRQ entry) put the MMU's
     // register on the bus the VIC latches in the VIC half of that cycle (one wrong g-access byte, or a whole badline row while BA holds the CPU on that read)
@@ -516,7 +522,7 @@ always @(*) begin
   end else begin
     bus_addr = cpu_addr;
     bus_we   = cpu_we;
-    ram_din  = cpu_dout;
+    ram_din  = cpu_port_wr ? last_bus : cpu_dout;
   end
 
   cpu_din  = bus;

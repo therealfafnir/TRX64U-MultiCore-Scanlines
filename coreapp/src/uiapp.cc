@@ -151,6 +151,8 @@ void dest_refresh(MenuCtl *m)
     add("machine.restart", "Restart the core?");
     add("machine.cold_reset", "Reset the machine (cold)?");
     add("machine.warm_reset", "Reset the machine (warm)?");
+    add("board.power_cycle", "Power cycle?");                     // T305 D2: the questions of the F8 rows (menutree.cc)
+    add("board.power_off", "Power off?");
     const MenuTree &t = m->tree();
     for (int i = 0; i < t.nnodes; i++) {
         char q[96];
@@ -426,13 +428,12 @@ int find_row(MenuCtl *m, Ctx c, const char *id, bool *enabled)
     return -1;
 }
 
-// The ids of the rows, for the event of a focus change: the id of row `idx` of the context, with the ordinal rule of the snapshot.
-bool focus_id_now(MenuCtl *m, char *out, int cap)
+// The ids of the rows, for the event of a focus change: the id of row `sel` of the context, with the ordinal rule of the snapshot.
+bool id_of_row(MenuCtl *m, int sel, char *out, int cap)
 {
     out[0] = 0;
     Ctx c = ctx_of(m);
     int n = m->rows();
-    int sel = m->selected();
     if (c == C_NONE || sel < 0 || sel >= n) return false;
     if (c == C_ITEMS && n > 128) n = 128;
     char (*seen)[UIC_ID_MAX + 1] = g_seen;
@@ -455,6 +456,8 @@ bool focus_id_now(MenuCtl *m, char *out, int cap)
     }
     return false;
 }
+
+bool focus_id_now(MenuCtl *m, char *out, int cap) { return id_of_row(m, m->selected(), out, cap); }
 
 // T192.3 S12: what the controller changed is an event, not only a new snapshot: the page, the focus, the dirty mark, the media. Seen once per pass; a client that missed one reads the snapshot.
 int g_ev_area = -1, g_ev_tab = -1, g_ev_sel = -2;
@@ -1189,6 +1192,15 @@ void uiapp_reset_for_test()
 }
 
 UicService *uiapp_service() { return g_up ? &g_svc : 0; }
+
+bool uiapp_row_id(MenuCtl *m, int i, char *out, int cap) { return id_of_row(m, i, out, cap); }
+
+int uiapp_row_of_id(MenuCtl *m, const char *id)
+{
+    bool en;
+    const Ctx c = ctx_of(m);
+    return c == C_NONE ? -1 : find_row(m, c, id, &en);
+}
 
 bool uiapp_pass(bool changed)
 {

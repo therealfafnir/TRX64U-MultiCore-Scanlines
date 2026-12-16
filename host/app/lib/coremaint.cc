@@ -112,7 +112,6 @@ static void first_name(const CmReq &r, char *out, int len)
 
 // ---- T294 D5, review S4: the missing rows of a core for the setup wizard's foot ----------------------------------------------------------------
 // Kept structured (coremaint.h CM_MISS) so that the foot shows every role with its first name and the other accepted names only while they fit (cm_miss_text).
-#define CM_MISS_ROWS 24
 struct MissRow { const CmReq *r; bool set; };
 
 // The k-th accepted name of a row (its '|' list; a ROM set: "one <ext> file"); false past the last.
@@ -235,14 +234,14 @@ int cm_miss_text(const char *missing, char *out, int cap, int budget)
         total += base[i];
     }
     for (int i = 0; i < n; i++) {
-        if (r[i].count > 1 && r[i].nstored == r[i].count && (budget <= 0 || total - base[i] + full[i] <= budget)) {
+        if (budget >= 0 && r[i].count > 1 && r[i].nstored == r[i].count && (budget == 0 || total - base[i] + full[i] <= budget)) {
             wide[i] = true;
             total += full[i] - base[i];
         }
     }
     for (int i = 0; i < n; i++) {
         char h[32];
-        int hl = snprintf(h, sizeof(h), " (+%d more name%s)", r[i].count - 1, r[i].count == 2 ? "" : "s");
+        int hl = budget < 0 ? snprintf(h, sizeof(h), " (or another name)") : snprintf(h, sizeof(h), " (+%d more name%s)", r[i].count - 1, r[i].count == 2 ? "" : "s");
         if (!wide[i] && r[i].count > 1 && (budget <= 0 || total + hl <= budget)) {
             hint[i] = true;
             total += hl;
@@ -252,6 +251,13 @@ int cm_miss_text(const char *missing, char *out, int cap, int budget)
     out[0] = 0;
     for (int i = 0; i < n && o < cap - 1; i++) {
         o = put_n(out, cap, o, i ? "; " : "", 2);                  // "; " between rows
+        if (r[i].nstored == 1 && r[i].nl > 4 && !strncmp(r[i].names, "one ", 4)) {
+            o = put_n(out, cap, o, "one ", 4);                      // a ROM set (row_name: "one .rom file"): "one Kickstart .rom file", not "Kickstart: one .rom file"
+            o = put_n(out, cap, o, r[i].role, r[i].rl);
+            o = put_n(out, cap, o, " ", 1);
+            o = put_n(out, cap, o, r[i].names + 4, r[i].nl - 4);
+            continue;
+        }
         o = put_n(out, cap, o, r[i].role, r[i].rl);
         o = put_n(out, cap, o, ": ", 2);
         const char *q = r[i].names, *e = r[i].names + r[i].nl;
@@ -265,8 +271,12 @@ int cm_miss_text(const char *missing, char *out, int cap, int budget)
         }
         if (hint[i] && o < cap - 1) {
             char h[32];
-            snprintf(h, sizeof(h), " (+%d more name%s)", r[i].count - 1, r[i].count == 2 ? "" : "s");
-            o = put_n(out, cap, o, h, (int)sizeof(h));
+            if (budget < 0) {
+                snprintf(h, sizeof(h), " (or another name)");
+            } else {
+                snprintf(h, sizeof(h), " (+%d more name%s)", r[i].count - 1, r[i].count == 2 ? "" : "s");
+            }
+            o = put_n(out, cap, o, h, (int)strlen(h));
         }
     }
     return o < cap ? o : cap - 1;
@@ -703,6 +713,11 @@ static void scan_medium(CmFs &list, FoFs &fs, CmReport *rep, const char *medium)
             for (int k = 0; k < n && !belongs; k++) {
                 belongs = !e[k].dir && (ends_with(e[k].name, ".cor") || ends_with(e[k].name, ".cfw") || ends_with(e[k].name, ".ue2")) && strlen(e[k].name) == strlen(e[i].name) - strlen(dot) + 4 &&
                           !strncasecmp(e[k].name, e[i].name, strlen(e[i].name) - strlen(dot));
+            }
+        } else if (ends_with(e[i].name, ".settings.bin") || ends_with(e[i].name, ".settings.tmp")) {
+            const size_t own = strlen(e[i].name) - 13;   // T304 D4: the settings seesaw's file of a firmware file lies beside it, "<name>.<ext>.settings.bin" (cfgseesaw.h CS_FW_FILE)
+            for (int k = 0; k < n && !belongs; k++) {
+                belongs = !e[k].dir && (ends_with(e[k].name, ".cfw") || ends_with(e[k].name, ".ue2")) && strlen(e[k].name) == own && !strncasecmp(e[k].name, e[i].name, own);
             }
         }
         if (!belongs) {

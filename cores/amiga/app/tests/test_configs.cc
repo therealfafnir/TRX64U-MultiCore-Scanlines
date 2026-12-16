@@ -266,15 +266,22 @@ int main()
             CHECK(fs.has(X) && !fs.has(XB));
             printf("power loss: %s\n", msg);
         }
-        // D11: at most 16
-        for (int i = 0; i < 14; i++) {
-            char nm[16];
-            snprintf(nm, sizeof(nm), "Cfg %02d", i);
-            CHECK_EQ(config_save(a.c(), nm, msg, sizeof(msg)), 0);
+        // D11, T307 D5: at most CONFIGS_MAX (64); the refusal names the number
+        {
+            ConfigList l;
+            configs_list(a.c(), &l);
+            for (int i = l.n; i < CONFIGS_MAX; i++) {
+                char nm[16];
+                snprintf(nm, sizeof(nm), "Cfg %02d", i);
+                CHECK_EQ(config_save(a.c(), nm, msg, sizeof(msg)), 0);
+            }
         }
+        char most[8];
+        snprintf(most, sizeof(most), "%d", CONFIGS_MAX);
         CHECK_EQ(config_save(a.c(), "One too many", msg, sizeof(msg)), 1);
-        CHECK(strstr(msg, "16") != 0 && !fs.has(CFGDIR "/One too many.cfg"));
-        CHECK_EQ(config_save(a.c(), "Cfg 03", msg, sizeof(msg)), 0);                  // saving over one of the 16 is not a 17th
+        CHECK(strstr(msg, most) != 0 && !fs.has(CFGDIR "/One too many.cfg"));
+        printf("D11: %s\n", msg);
+        CHECK_EQ(config_save(a.c(), "Cfg 03", msg, sizeof(msg)), 0);                  // saving over one of the CONFIGS_MAX is not one more
     }
 
     // ---- S7: the core starts with the config: settings and mounts are in force at the first release; the core's own .cfg is not written (D4); changes go to the config (D5)
@@ -449,11 +456,11 @@ int main()
         printf("S14: %s\n", a.m->status());
     }
 
-    // ---- S15: many files: the list is capped at 16 and read once per generation (not per key or per state poll)
+    // ---- S15: many files: the list is capped at CONFIGS_MAX (T307 D5: 64) and read once per generation (not per key or per state poll)
     {
         FakeFs fs;
         world(fs);
-        for (int i = 0; i < 40; i++) {
+        for (int i = 0; i < CONFIGS_MAX + 24; i++) {
             char nm[64];
             snprintf(nm, sizeof(nm), CFGDIR "/Config %02d.cfg", i);
             fs.put_text(nm, "[Amiga Settings]\n");
@@ -464,8 +471,10 @@ int main()
         const ConfigList *cl;
         CHECK_EQ(configs_cached(a.c(), &cl), CONFIGS_MAX);
         CHECK_EQ(cl->more, 24);
+        char most[8];
+        snprintf(most, sizeof(most), "%d", CONFIGS_MAX);
         for (int i = 0; i < 50; i++) {
-            CHECK_STR(ops_state(a.c(), "config.count"), "16");
+            CHECK_STR(ops_state(a.c(), "config.count"), most);
         }
         a.open_menu();
         a.m->key(KEY_F1);                                                       // T205 D1: the config rows are on Home
@@ -480,7 +489,7 @@ int main()
             a.m->key(KEY_DOWN);
         }
         CHECK_EQ(configs_list_reads() - reads0, 2);                            // configs/ and media/, once
-        printf("S15: 40 files, list of %d, %d directory reads for 50 state polls and 30 keys\n", CONFIGS_MAX, configs_list_reads() - reads0);
+        printf("S15: %d files, list of %d, %d directory reads for 50 state polls and 30 keys\n", CONFIGS_MAX + 24, CONFIGS_MAX, configs_list_reads() - reads0);
     }
 
     DONE("test_configs");

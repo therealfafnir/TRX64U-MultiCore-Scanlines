@@ -383,6 +383,9 @@ const char *desc_check_with(const CoreDesc *d, const OpRegistry &reg)
                 }
                 if (asked != 1) return fail("filetypes: \"%s\" asks for an address but binds it %d times (once)", fa.label, asked);
             }
+            if (fa.job && (text(fa.ask) || text(fa.repeat_op) || fa.show)) {
+                return fail("filetypes: \"%s\" is a job (a stepped load with the progress row): it asks nothing, is offered once and shows no text", fa.label);
+            }
         }
     }
     for (int i = 0; i < d->nfiletypes; i++) {
@@ -394,6 +397,9 @@ const char *desc_check_with(const CoreDesc *d, const OpRegistry &reg)
             if (!text(fa.label) || !text(fa.op)) return "filetypes: inner action label and op";
             const char *why = check_call(reg, "filetypes", fa.label, fa.op, fa.bind, fa.nbind, true);
             if (why) return why;
+            if (fa.job) {                                       // T312 (review 7): only a [[filetype.action]] is a job (api.md 6.8.7)
+                return fail("filetypes: inner action \"%s\" is a job: only an action on the file itself ([[filetype.action]]) takes job", fa.label);
+            }
         }
     }
     for (int i = 0; i < d->nmedia; i++) {

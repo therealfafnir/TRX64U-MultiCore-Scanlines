@@ -530,7 +530,7 @@ static void start_sequence()
         static std::vector<std::string> lines;
         static std::vector<std::string> rec;                               // T297 M2: what reaches startlog.txt (through the platform's record hook)
         static const HcPlatform plat = { p_load, p_save, p_changed, 0, [](const char *l) { lines.push_back(l); }, 0, 0, 0, 0,
-                                         [](const char *l) { rec.push_back(l); }, []() { stub_calls.push_back("record_flush"); } };
+                                         [](const char *l) { rec.push_back(l); }, []() { stub_calls.push_back("record_flush"); }, 0 };
         hc_init(&plat);
         extern bool stub_in_flash, stub_restage_ok;
         auto line_with = [&](const char *needle) {
@@ -764,6 +764,50 @@ static void find_keys()
     CHECK(strcmp(hc_act_name(HCA_FIND_OPEN), "find.open") == 0 && hc_act_by_name("find.key") == HCA_FIND_KEY);
 }
 
+// ---- T304: the settings seesaw is called once per start, after the last point to stop and before anything is handed over (the record, the power cycle, the jump) -------
+static bool g_seesaw_ok = true;
+static bool p_seesaw(const char *, bool gideon, bool defaults, int (*say)(int, int, const char *, void *), void *, const char **why)
+{
+    stub_calls.push_back(std::string("seesaw") + (gideon ? " stock" : "") + (defaults ? " defaults" : "") + (say ? "" : " no-progress"));
+    *why = g_seesaw_ok ? "" : "stub: the settings could not be written";
+    return g_seesaw_ok;
+}
+static void seesaw_wiring()
+{
+    static NoFs fs;
+    static const HcPlatform plat = { p_load, p_save, p_changed, &fs, 0, 0, 0, p_sload, p_ssave, 0, 0, p_seesaw };
+    hc_init(&plat);
+    stub_stage_ok = stub_swap_ok = stub_lock_ok = true;
+    stub_fast_cycle = false;
+    // a stock firmware (a .cor of origin backup): before the one-shot record; D3's flag goes with this start only
+    stub_cor_origin = 2;
+    hc_start_defaults_set(true);
+    SeqRun r = run_seq(true, false, false, HC_START_MENU, 0, false, "/SD/commodore-121.cor");
+    CHECK_S(r.calls, "lap start|legacy_stage|progress 0 50|lap firmware ready|progress 2 100|progress 3 0|progress 4 0|settle|pause 200|abort_key|seesaw stock defaults|fast_oneshot|lock_flash|av_core|before_jump full|legacy_jump");
+    r = run_seq(true, false, false, HC_START_DIRECT, 0, false, "/SD/commodore-121.cor");
+    CHECK_S(r.calls, "lap start|legacy_stage|progress 0 50|progress 0 0|lap firmware ready|seesaw stock|fast_oneshot|lock_flash|av_core|before_jump full|legacy_jump");
+    // a large core of ours is no stock firmware (origin trx); a .cfw is one (D4: every start that writes the store takes part); a DFX core is none
+    stub_cor_origin = 0;
+    r = run_seq(true, false, false, HC_START_MENU);
+    CHECK(has(r.calls, "|abort_key|seesaw|fast_oneshot|"));
+    r = run_seq(true, false, false, HC_START_MENU, 0, false, "/SD/stock.cfw");
+    CHECK(has(r.calls, "|abort_key|seesaw stock|fast_oneshot|"));
+    hc_start_defaults_set(true);
+    r = run_seq(true, false, false, HC_START_MENU, 0, false, "/SD/stock.ue2");
+    CHECK(has(r.calls, "|abort_key|seesaw stock defaults|fast_oneshot|"));
+    r = run_seq(false, true, false, HC_START_MENU);
+    CHECK_S(r.calls, "lap start|core_stage trusted|progress 0 50|lap bundle ready|progress 0 100|lap start|core_swap cb|lap core loaded|progress 2 100|progress 3 0|progress 4 0|settle|pause 200|abort_key|seesaw|av_core|before_jump core|core_jump");
+    // a stop before the jump calls no seesaw; a seesaw that refuses starts nothing and says why
+    r = run_seq(true, false, false, HC_START_MENU, 0, true);
+    CHECK(!has(r.calls, "seesaw") && r.why == CORE_ABORTED);
+    g_seesaw_ok = false;
+    stub_cor_origin = 2;
+    r = run_seq(true, false, false, HC_START_MENU, 0, false, "/SD/commodore-121.cor");
+    CHECK(has(r.calls, "|seesaw stock") && !has(r.calls, "fast_oneshot") && !has(r.calls, "legacy_jump") && !r.jumped && r.why == "stub: the settings could not be written");
+    g_seesaw_ok = true;
+    stub_cor_origin = 0;
+}
+
 int main()
 {
     find_keys();
@@ -774,6 +818,7 @@ int main()
     start_sequence();
     entries();
     boot_behaviour();
+    seesaw_wiring();
     printf("test_hostcore: %d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;
 }

@@ -17,14 +17,16 @@ Atari 800 XL F5/input 0 set:Joystick ports
 Atari 800 XL F8/expert 0 fixed:13:Actions
 Atari 800 XL F8/expert 1 fixed:6:Restart core
 Atari 800 XL F8/expert 2 fixed:7:Return to host menu
-Atari 800 XL F8/expert 3 fixed:13:Network
-Atari 800 XL F8/expert 4 fixed:9:WiFi
-Atari 800 XL F8/expert 5 fixed:13:Support
-Atari 800 XL F8/expert 6 fixed:8:Bug report
-Atari 800 XL F8/expert 7 fixed:17:Keys and help
-Atari 800 XL F8/expert 8 fixed:13:Reset
-Atari 800 XL F8/expert 9 fixed:5:Reset to host defaults
-Atari 800 XL F8/expert 10 fixed:13:Status
-Atari 800 XL F8/expert 11 info:Build
-Atari 800 XL F8/expert 12 info:ROMs
-Atari 800 XL F8/expert 13 info:Libraries
+Atari 800 XL F8/expert 3 fixed:18:Power cycle
+Atari 800 XL F8/expert 4 fixed:19:Power off
+Atari 800 XL F8/expert 5 fixed:13:Network
+Atari 800 XL F8/expert 6 fixed:9:WiFi
+Atari 800 XL F8/expert 7 fixed:13:Support
+Atari 800 XL F8/expert 8 fixed:8:Bug report
+Atari 800 XL F8/expert 9 fixed:17:Keys and help
+Atari 800 XL F8/expert 10 fixed:13:Reset
+Atari 800 XL F8/expert 11 fixed:5:Reset to host defaults
+Atari 800 XL F8/expert 12 fixed:13:Status
+Atari 800 XL F8/expert 13 info:Build
+Atari 800 XL F8/expert 14 info:ROMs
+Atari 800 XL F8/expert 15 info:Libraries

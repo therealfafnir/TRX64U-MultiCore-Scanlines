@@ -96,7 +96,7 @@ replaces 2026-10-15: TRX64 core keeps the Gideon-based app; 2026-10-22: "bis auf
 **R28** Keys per context (boot menu, browser, editor, ...), configurable per context/tab; one shared default key table, per-context override via bundle.
 2026-11-09, 2026-11-12 — "wir haben doch extra in das generic app framework eingebaut, dass wir tasten pro Kontext belegen"
 
-**R29** The bottom hint line shows the current context's bindings incl. paging (+ -); every list area uses the same foot "UP/DOWN CHOOSE  RETURN DO IT  F1-F8 AREA  ESC BACK"; the line never wraps off-screen.
+**R29** The bottom hint line shows the current context's bindings incl. paging (+ -); every list area uses the same foot "UP/DOWN CHOOSE  RETURN DO IT  F1-F8 AREA  <- BACK" (D4 of T307: the back key is named `<-`); the line never wraps off-screen.
 2026-10-21, 2026-11-11, 2026-11-12 — "Unten in der Zeile stehen dann die Belegungshinweise"
 
 **R30** RUN/STOP and left arrow act as exit/escape; in the Library left arrow goes one folder up.

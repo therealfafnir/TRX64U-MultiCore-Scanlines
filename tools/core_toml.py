@@ -95,7 +95,7 @@ SCHEMA = {
 }
 # T239.3 D25, V-4: cores/<id>/app/sdk.toml, the TOML B of a core's app (tools/libtab.py, tools/app_build.py read the tables [[library]] and [sizes]) and, in its [app] table, the switches of
 # a core on its way onto the SDK. It lies in the core's app part (cores/*/app/** is no part of a bitstream key), not in
-# core.toml (cores/<id> is). In [app]: desc_record = true: the packers put cores/<id>/app/desc.toml into the .cor as record 6 and the application takes the core's data from it
+# core.toml (the gateware's descriptor: the fields its build reads are in the bitstream key, T302 D2, and the reference core's whole file is). In [app]: desc_record = true: the packers put cores/<id>/app/desc.toml into the .cor as record 6 and the application takes the core's data from it
 # (coreapp/src/bundle.cc). Absent file, absent key or false: the file rests in the tree (test_descgen keeps it equal to the C tables), the .cor carries no record and the core runs on
 # its compiled-in descriptor. True needs the file.
 SDK_SCHEMA = {"release": "bool", "sd": "str", "desc_record": "bool", "name": "str", "desc": "str", "toml_a": "str", "base_toml_a": "str", "base_blocks": "list", "base_sources": "list", "sources": "list", "render": "bool"}   # [app] of a TOML B (tools/app_build.py)

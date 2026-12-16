@@ -134,7 +134,12 @@ int main()
     CHECK(directboot_decide(in) == DB_RETURN);
     in.marker = false; in.setup_due = false;
     CHECK(directboot_decide(in) == DB_START);
-    printf("T294: first start of a new installation: %s; not due (an update, a later start, a mark that did not land): start\n", directboot_text(DB_SETUP));
+    printf("T294: first start of a new installation: %s; not due (a host.cfg without [Setup], a later start, a mark that did not land): start\n", directboot_text(DB_SETUP));
+    // T299 S2: Wizard=update is due as new is (hs_wizard_due): the same setup case, the menu opens with the update flow (hostui.cc wiz_occ)
+    fk_due = true; fk_lands = true; fk_marks = 0;
+    in = base(); in.setup_due = directboot_setup_due(fk_due_fn, fk_mark_fn);
+    CHECK(in.setup_due && fk_marks == 1 && directboot_decide(in) == DB_SETUP);
+    printf("T299 S2: Wizard=update: marked once, %s\n", directboot_text(DB_SETUP));
     // S13: boot=menu -> the menu
     in = base(); in.boot = BOOT_MENU;
     CHECK(directboot_decide(in) == DB_OFF);

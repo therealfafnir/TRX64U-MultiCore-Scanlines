@@ -1292,7 +1292,7 @@ static int render_core_first(const char *out, int argc, char **argv)   // before
         static CoreDesc hd;
         static Setting hs[SETTINGS_MAX];
         CHECK(!hk_extend(&atari800_desc, &hd, hs));
-        CHECK(hd.nsettings == atari800_desc.nsettings + 1 + HK_NACT - 1);
+        CHECK(hd.nsettings == atari800_desc.nsettings + 1 + HK_NACT - 1 + HK_NSYS);   // T305: the system actions are rows too
         Rig base(&atari800_desc, "/usb0/cores/atari800hb.cfg");
         Rig hot(&hd, "/usb0/cores/atari800hk.cfg");
         base.c.started = true; hot.c.started = true;

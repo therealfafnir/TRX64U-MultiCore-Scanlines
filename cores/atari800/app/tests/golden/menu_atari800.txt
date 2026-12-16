@@ -37,6 +37,8 @@ area F8 System (shifted)
     heading Actions
     fixed Restart core
     fixed Return to host menu
+    fixed Power cycle
+    fixed Power off
     heading Network
     fixed WiFi
     heading Support

@@ -23,6 +23,14 @@ static const KeyRow g_rows[] = {
     // the search overlay owns every key while it is open (D3); its keys are find.h's
     ROW(KS_FIND, ANY, MI_FIND_KEY, 0, 0, 0, 0),
 
+    // T299: the core's tour (D6): RETURN next, LEFT back, RUN/STOP, ESC and the C64's left arrow end it; every other key is the step's to judge (MenuCtl::tour_key)
+    ROW(KS_TOUR, K(KEY_RETURN), MI_TOUR_NEXT, 0, 0, 0, 0),
+    ROW(KS_TOUR, K(KEY_LEFT), MI_TOUR_BACK, 0, 0, 0, 0),
+    ROW(KS_TOUR, K(KEY_ESCAPE), MI_TOUR_END, 0, 0, 0, 0),
+    ROW(KS_TOUR, K(0x60), MI_TOUR_END, 0, 0, 0, 0),
+    CLOSEKEYS(KS_TOUR, MI_TOUR_END),
+    ROW(KS_TOUR, ANY, MI_TOUR_KEY, 0, 0, 0, 0),
+
     // the pad mapping wizard: RUN/STOP and ESC drop it, DEL and the left arrow ('`' in the key map) go back one, RETURN keeps the button
     ROW(KS_WIZARD, K(KEY_BREAK), MI_WIZ_CANCEL, 0, 0, 0, 0),
     ROW(KS_WIZARD, K(KEY_ESCAPE), MI_WIZ_CANCEL, 0, 0, 0, 0),
@@ -117,6 +125,7 @@ static const KeyRow g_rows[] = {
 
 static const bool g_swallow[KS_COUNT] = {
     true,    // KS_FIND
+    true,    // KS_TOUR
     true,    // KS_WIZARD
     false,   // KS_ALIAS
     true,    // KS_VIEWER
@@ -136,7 +145,8 @@ static const bool g_swallow[KS_COUNT] = {
 static const char *const g_names[MI_COUNT] = {
     "none", "decline", "swallow", "as", "area", "tab", "move", "page", "left", "right", "del", "space", "return", "back", "close", "leave", "mark_all", "mark_none", "copy", "paste",
     "slash", "char", "sheet_letter", "search_open", "op", "view_scroll", "view_close", "view_leave", "wiz_next", "wiz_back", "wiz_cancel",
-    "app_close", "app_back", "app_grid", "app_fkey", "app_termkey", "busy_cancel", "raw", "ctrl", "find_open", "find_key"
+    "app_close", "app_back", "app_grid", "app_fkey", "app_termkey", "busy_cancel", "raw", "ctrl", "find_open", "find_key",
+    "tour_next", "tour_back", "tour_end", "tour_key"
 };
 
 const KeyRow *menu_keymap(int *n)

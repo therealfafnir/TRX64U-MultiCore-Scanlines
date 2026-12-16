@@ -33,6 +33,8 @@ Measure first (S0), then horizontal only. Vertical blending is not part of this 
 - D1 (Alex 2026-11-15, after S0: "yes, try it"): build the DSP variant of horizontal blending.
 - D2 (Alex 2026-11-15, translated: "we had 2 SIDs in there, didn't we? we really need only 1 there"): the c64scpu build drops the
   second SID (build define SID2 and whatever the app offers for it) to win room; one SID stays.
+  **Lifted 2026-12-14 by T308 D6 (Alex):** the reDIP block keeps both SID engines anyway (see "D2 built" below); the SuperCPU core gets the
+  second SID back as a menu row.
 - D3 (Alex 2026-11-15, after the board test of D1: "ouhhh ... it gets really blurry, sorry", then "rebuild it, yes"; translated): **sharp smoothing**.
   D1's blend between the two VIC pixels around the sample point turns every edge into a ramp one VIC pixel wide (3-4 output pixels at 720p/1080p). New: an output
   pixel takes the pure colour of the VIC pixel it lies in; only an output pixel whose footprint straddles the boundary to the next VIC pixel is blended, with

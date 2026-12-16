@@ -1,0 +1,1927 @@
+# The walk of tests/hostapp/ab_emu.sh (T239.6 D17): the same key presses and REST calls on the golden host app and on its rebuild from the SDK's building
+# blocks. `scenario NAME key=value...` starts a fresh emulator from the fixtures (tests/hostapp/emu/ab_emu.py, class Fixtures):
+#   flash=installed (default; an installed host: /Flash/trx/host.cfg [Setup] Wizard=none) | new (the kit's flash: a new installation, the setup wizard)
+#         | updated (host.cfg [Setup] Wizard=update: the first start after an update, the update tour)
+#   stick=main,scratch,... the USB sticks in hub order (USB0, USB1, ...); main = cores/vc20.cor (+ roms, 3 configs), docs/ (.txu, a .cfw that is none, text),
+#         esp/ (.ue2 with and without an ESP32 image set), fw/ (vendor .cfw/.ue2, a backup .cor, a foreign .cor), games/, many/ (80 files), zips/
+#   sd=1 an SD card (64 MiB FAT32)   usbkbd=1 a USB keyboard (usbkey lines)   screen=480p60|720p60|... the monitor's one mode   max=SECONDS
+# `step NAME` then the lines: the emulator's control language or the harness's verbs (rest, ws, restart; ab_emu.py parse_walk). Every key line waits 450 ms,
+# every step 900 ms more, then the step is recorded: the frame, GET /v1/ui/state, GET /v1/status, the console and emulator lines, every medium, the flash.
+# ESC is the C64 key `runstop`. The media level of F3 is SD, Flash, USB0, USB1 (in that order); a folder opens with the cursor on ".."; LEFT goes up with the
+# cursor on the first row. The folders of the main stick in order: .., cores, docs, esp, fw, games, many, zips.
+
+# ==== 1. REST and RPC: every route of the host app (webnet.cc, webui.cc, uicore/uic_net.cc) ======================================================================
+scenario rest stick=main sd=1
+step public-routes
+  rest GET /v1/ui/hello tok=none
+  rest POST /v1/ui/hello tok=none
+  rest GET / tok=none
+  rest GET /some/page.html tok=none
+  rest GET /v1/status tok=none
+step report
+  rest GET /v1/report tok=none
+step unknown-routes
+  rest GET /v1/nothing tok=none
+  rest POST /v1/nothing tok=none
+  rest PUT /v1/status tok=none
+  rest DELETE / tok=none
+step http-limits
+  rest GET /{250*a} tok=none
+  rest GET /v1/status?{300*q} tok=none
+  rest GET / hdr=X-Big:1700*b tok=none
+  rest POST /v1/boot repeat=1100:x tok=none
+  rest POST /v1/boot index=0 chunked tok=none
+  rest POST /v1/ui/intent '{"do":"key","key":"down"}' chunked
+step token-gate
+  rest GET /v1/ui/state tok=none
+  rest GET /v1/ui/state tok=bad
+  rest GET /v1/ui/state tok=bearer
+  rest GET /v1/ui/state tok=xtrx
+  rest POST /v1/ui/grant tok=none
+  rest GET /v1/ui/grant
+  rest POST /v1/ui/state "{}"
+  rest GET /v1/ui/intent
+  rest POST /v1/ui/intent '{"x":1}'
+  rest POST /v1/ui/intent '{"do":"set"}'
+  rest POST /v1/ui/intent '{"do":"op"}'
+  rest GET /v1/ui/nothing
+step ws-rpc
+  ws /v1/ws recv 1 send '{"jsonrpc":"2.0","id":1,"method":"hello"}' send '{"jsonrpc":"2.0","id":2,"method":"nope"}' send '{"jsonrpc":"2.0","method":"hello"}' send 'not json'
+step ws-ui-no-token
+  ws /v1/ui/ws recv 1
+step ws-ui
+  ws /v1/ui/ws?t=@TOK@ recv 2 send '{"do":"open","target":"net","id":"w1"}' send '{"t":"sub","push":"note"}' send '{"t":"get"}' send '{"what":1}' send '{"t":"sub","push":"snap"}'
+step intent-open-pages
+  rest POST /v1/ui/intent '{"do":"open","target":"settings","id":"i1"}'
+  wait 800
+  rest POST /v1/ui/intent '{"do":"open","target":"edit","id":"i2"}'
+  wait 800
+  rest POST /v1/ui/intent '{"do":"open","target":"nowhere","id":"i3"}'
+  wait 800
+  rest POST /v1/ui/intent '{"do":"open","target":"browse:/","id":"i4"}'
+step intent-browse-usb0
+  rest POST /v1/ui/intent '{"do":"activate","item":"fs:usb0","id":"i5"}'
+step intent-browse-select
+  rest POST /v1/ui/intent '{"do":"select","item":"#1","id":"i6"}'
+  rest POST /v1/ui/intent '{"do":"select","item":"fs:cores","id":"i7"}'
+  rest POST /v1/ui/intent '{"do":"activate","item":"fs:cores","id":"i8"}'
+step intent-browse-cores
+  rest POST /v1/ui/intent '{"do":"select","item":"fs:vc20.cor","id":"i9"}'
+  rest POST /v1/ui/intent '{"do":"select","item":"fs:nothing","id":"i10"}'
+step intent-op-add
+  rest POST /v1/ui/intent '{"do":"op","item":"browse.add","target":"fs:vc20.cor","id":"i11"}'
+  wait 15000
+step intent-op-unknown
+  rest POST /v1/ui/intent '{"do":"op","item":"browse.nothing","target":"fs:vc20.cor","id":"i12"}'
+  rest POST /v1/ui/intent '{"do":"op","item":"browse.add","id":"i13"}'
+step intent-keys
+  rest POST /v1/ui/intent '{"do":"key","key":"f1","id":"i14"}'
+  wait 800
+  rest POST /v1/ui/intent '{"do":"key","key":"down","id":"i15"}'
+  rest POST /v1/ui/intent '{"do":"key","key":"nokey","id":"i16"}'
+  rest POST /v1/ui/intent '{"do":"key","key":"#136","id":"i47"}'
+  wait 800
+  rest POST /v1/ui/intent '{"do":"key","key":"f1","local":true,"id":"i48"}'
+step intent-back-history-cancel
+  rest POST /v1/ui/intent '{"do":"back","id":"i17"}'
+  rest POST /v1/ui/intent '{"do":"history","dir":"up","id":"i18"}'
+  rest POST /v1/ui/intent '{"do":"cancel","job":"j99","id":"i19"}'
+  rest POST /v1/ui/intent '{"do":"answer","q":"q99","choice":"yes","id":"i20"}'
+  rest POST /v1/ui/intent '{"do":"text","value":"abc","id":"i21"}'
+step intent-set-settings
+  rest POST /v1/ui/intent '{"do":"open","target":"settings","id":"i22"}'
+  wait 800
+  rest POST /v1/ui/intent '{"do":"set","item":"settings.boot","value":"last","id":"i23"}'
+  wait 600
+  rest POST /v1/ui/intent '{"do":"set","item":"settings.boot","value":"bogus","id":"i24"}'
+  rest POST /v1/ui/intent '{"do":"set","item":"settings.ftp","value":"off","id":"i25"}'
+  wait 600
+  rest POST /v1/ui/intent '{"do":"activate","item":"settings.ftp","id":"i26"}'
+  wait 600
+  rest POST /v1/ui/intent '{"do":"set","item":"settings.boot","value":"auto","id":"i27"}'
+step ftp-on
+  ftp 'USER user' 'SYST' 'PWD' 'TYPE I' 'NOOP' 'LIST /' 'LIST /USB0' 'NLST /USB0/docs' 'MLSD /USB0/cores/vc20' 'SIZE /USB0/docs/readme.txt' 'RETR /USB0/docs/readme.txt' 'CWD /USB0/docs' 'PWD' 'STOR up.txt=uploaded by ftp' 'LIST' 'MLST up.txt' 'RNFR up.txt' 'RNTO moved.txt' 'RETR moved.txt' 'MKD /USB0/ftpdir' 'CWD /USB0/ftpdir' 'CDUP' 'PWD' 'RMD /USB0/ftpdir' 'DELE /USB0/docs/moved.txt' 'RETR /USB0/nothing.txt' 'CWD /nowhere' 'XYZZY' 'LIST /SD' 'LIST /Flash'
+step ftp-off
+  rest POST /v1/ui/intent '{"do":"set","item":"settings.ftp","value":"off","id":"i40"}'
+  wait 1500
+  ftp 'USER user' 'LIST /'
+step ftp-on-again
+  rest POST /v1/ui/intent '{"do":"set","item":"settings.ftp","value":"on","id":"i41"}'
+  wait 1500
+  ftp 'USER user' 'PWD'
+step intent-op-rename
+  rest POST /v1/ui/intent '{"do":"open","target":"edit","id":"i28"}'
+  wait 800
+  rest POST /v1/ui/intent '{"do":"op","item":"entry.rename","target":"#0","value":"VIC by REST","id":"i29"}'
+  wait 3000
+step intent-text-field
+  rest POST /v1/ui/intent '{"do":"key","key":"c","id":"i42"}'
+  wait 1000
+  rest POST /v1/ui/intent '{"do":"key","key":"text","value":"X","id":"i43"}'
+  rest POST /v1/ui/intent '{"do":"text","value":"VIC typed","id":"i44"}'
+  wait 1000
+  rest POST /v1/ui/intent '{"do":"history","dir":"up","id":"i45"}'
+  rest POST /v1/ui/intent '{"do":"key","key":"return","id":"i46"}'
+  wait 2500
+step intent-op-remove-asked
+  rest POST /v1/ui/intent '{"do":"op","item":"entry.remove","target":"#0","id":"i30"}'
+  wait 800
+step intent-op-busy-under-question
+  rest POST /v1/ui/intent '{"do":"op","item":"entry.default","target":"#0","id":"i31"}'
+step intent-answer-wrong-q
+  rest POST /v1/ui/intent '{"do":"answer","q":"q0","choice":"yes","id":"i32"}'
+  rest GET /v1/ui/state
+step intent-answer-no
+  ws /v1/ui/ws?t=@TOK@ recv 2 send '{"t":"sub","push":"note"}' send '{"t":"get"}'
+  rest POST /v1/ui/intent '{"do":"answer","q":"@UQ@","choice":"no","id":"i33"}'
+  wait 1000
+step intent-op-default
+  rest POST /v1/ui/intent '{"do":"op","item":"entry.default","target":"#0","id":"i34"}'
+  wait 1000
+step form-remove-question
+  rest POST /v1/menu/remove index=7 tok=none
+  rest POST /v1/menu/remove tok=none
+  rest POST /v1/menu/remove index=0 tok=none
+  wait 800
+step form-answer-wrong
+  rest POST /v1/answer q=bogus&choice=no tok=none
+  rest POST /v1/answer q=x&choice=maybe tok=none
+  rest GET / tok=none
+step form-answer-no-by-key
+  key down
+  rest GET / tok=none
+step form-default
+  rest POST /v1/default index=5 tok=none
+  rest POST /v1/default index=0 tok=none
+  wait 1500
+step form-boot-refused
+  rest POST /v1/boot index=3 tok=none
+  rest POST /v1/boot index=0&config=bad/name tok=none
+  rest POST /v1/boot index=0&config=Nope tok=none
+  wait 3000
+step form-video-refused
+  rest POST /v1/video hdmi=99 tok=none
+  rest POST /v1/video tok=none
+step form-video-kept
+  rest POST /v1/video hdmi=1 tok=none
+  wait 2500
+  key space
+  wait 2000
+  rest GET /v1/status tok=none
+step form-video-timeout
+  rest POST /v1/video hdmi=2 tok=none
+  wait 11000
+  rest GET /v1/status tok=none
+step form-video-back
+  rest POST /v1/video hdmi=-1 tok=none
+  wait 2500
+  key space
+  wait 2000
+step form-boot-start
+  rest POST /v1/boot index=0&config=Bravo tok=none
+  wait 60000
+step core-menu
+  hold ctrl
+  wait 300
+  restore
+  wait 300
+  release ctrl
+  wait 3000
+step back-on-host
+  key f8
+  wait 1500
+  key down
+  key return
+  wait 40000
+step back-on-host-status
+  rest GET /v1/status tok=none
+  rest GET / tok=none
+step form-remove-yes
+  rest POST /v1/menu/remove index=0 tok=none
+  wait 800
+  rest POST /v1/answer q=@Q@&choice=yes tok=none
+  wait 1500
+step powercycle
+  rest POST /v1/powercycle tok=none
+  wait 6000
+
+# ==== 2. the first start of a new installation: the setup wizard, page by page, and the second start (T294) ======================================
+scenario wizard flash=new stick=cores24
+step welcome
+step welcome-down
+  key down
+step welcome-up
+  key up
+step folders
+  key return
+  wait 1500
+step folders-back
+  key left
+  wait 1500
+step folders-again
+  key return
+  wait 1500
+step folders-leave
+  key down
+step folders-make
+  key up
+step folders-made-tour-1
+  key return
+  wait 4000
+step folders-tour-2
+  key return
+  wait 1500
+step folders-tour-3
+  key return
+  wait 1500
+step folders-tour-4
+  key return
+  wait 1500
+step roms
+  key return
+  wait 4000
+step roms-down
+  key down
+  key down
+  key down
+  key down
+  key down
+  key down
+  key down
+  key down
+  key down
+  key down
+step roms-page
+  type +
+step roms-tour-1
+  key return
+  wait 2500
+step roms-tour-2
+  key return
+  wait 1500
+step roms-tour-3
+  key return
+  wait 1500
+step roms-tour-4
+  key return
+  wait 1500
+step menu-tour-1
+  key return
+  wait 2500
+step menu-tour-2
+  key return
+  wait 1500
+step menu-tour-f3-asked
+  key return
+  wait 1500
+step menu-tour-f3
+  key f3
+  wait 2500
+step menu-tour-add
+  key a
+  wait 15000
+step menu-tour-f5
+  key f5
+  wait 2500
+step menu-tour-auto
+  key a
+  wait 2500
+step menu-tour-boot-asked
+  key return
+  wait 2500
+step menu-tour-boot-right
+  key right
+  wait 2500
+step menu-tour-marks
+  key return
+  wait 1500
+step done
+  key return
+  wait 1500
+step done-ended
+  key return
+  wait 2500
+step after-done-boot-row
+  key return
+  wait 3000
+step second-start
+  restart
+  wait 3000
+step second-start-esc
+  key runstop
+step wizard-from-settings
+  key f8
+  key up
+  key up
+  key up
+  key up
+  key up
+  key up
+  key up
+  key up
+  key up
+  key up
+  key up
+  key up
+  key up
+  key up
+  key down
+  key down
+  key down
+  key down
+  key down
+  key down
+  key down
+  key down
+  key down
+  key down
+step wizard-from-settings-open
+  key return
+  wait 2000
+step wizard-from-settings-esc
+  key runstop
+  wait 1500
+
+# ==== 2b. the System Mode page: a screen without a 50 Hz mode (ue2emu --screen 480p60 offers 480p60 only); set PAL-60 on the first start, leave it from F8 > Setup
+scenario wizard-pal60 flash=new stick=cores24 screen=480p60
+step welcome
+step system-mode
+  key return
+  wait 1500
+step system-mode-leave
+  key down
+step system-mode-set
+  key up
+step system-mode-applied
+  key return
+  wait 3000
+step setup-ended
+  key runstop
+  wait 1500
+step setup-by-hand
+  key f8
+  key up
+  key up
+  key up
+  key up
+  key up
+  key up
+  key up
+  key up
+  key up
+  key up
+  key up
+  key up
+  key up
+  key up
+  key down
+  key down
+  key down
+  key down
+  key down
+  key down
+  key down
+  key down
+  key down
+  key down
+  key return
+  wait 2000
+step by-hand-system-mode
+  key return
+  wait 1500
+step by-hand-left
+  key down
+  key return
+  wait 3000
+step by-hand-ended
+  key runstop
+  wait 1500
+
+# ==== 3. the key walk through every page, row and question that changes no medium (parity.walk of T192.2, extended) ============================================
+scenario walk stick=main sd=1
+step boot
+step f3-media
+  key f3
+step media-flash
+  key down
+step media-usb0
+  key down
+step media-sd
+  key up
+  key up
+step sd-open
+  key return
+  wait 1000
+step sd-up
+  key left
+step usb0-root
+  key down
+  key down
+  key return
+step usb0-cores-dir
+  key down
+step cores-open
+  key return
+step cores-vc20-dir
+  key down
+step cores-vc20-open
+  key return
+step cores-vc20-configs
+  key down
+step cores-vc20-up
+  key left
+step cores-cor-selected
+  key down
+  key down
+step cores-cor-configs-overlay
+  key right
+  wait 1500
+step cores-cor-overlay-down
+  key down
+step cores-cor-overlay-closed
+  key left
+step cores-up-to-usb0
+  key left
+step docs-open
+  key down
+  key down
+  key return
+step docs-app-only-txu
+  key down
+step docs-both-txu
+  key down
+step docs-both-update-asked
+  key u
+  wait 3000
+step docs-both-update-cancelled
+  key runstop
+  wait 1000
+step docs-crc-txu
+  key down
+step docs-crc-update
+  key u
+  wait 3000
+step docs-crc-update-closed
+  key runstop
+  wait 1000
+step docs-not-txu-cfw
+  key down
+step docs-notes
+  key down
+step docs-readme
+  key down
+step docs-readme-last-down
+  key down
+step docs-del-armed
+  key del
+step docs-del-cancelled
+  key up
+step docs-copy-pick
+  key c
+step docs-copy-pick-up
+  key left
+step docs-copy-pick-enter
+  key down
+  key right
+step docs-copy-cancelled
+  key runstop
+step docs-move-pick
+  key m
+step docs-move-cancelled
+  key runstop
+step docs-up
+  key left
+step esp-open
+  key down
+  key down
+  key down
+  key return
+step esp-damaged
+  key down
+step esp-plain
+  key down
+step esp-v111
+  key down
+step esp-up
+  key left
+step fw-open
+  key down
+  key down
+  key down
+  key down
+  key return
+step fw-backup-cor
+  key down
+step fw-foreign-cor
+  key down
+step fw-mc-update
+  key down
+step fw-tester
+  key down
+step fw-vendor-cfw
+  key down
+step fw-vendor-ue2
+  key down
+step fw-up
+  key left
+step games-open
+  key down
+  key down
+  key down
+  key down
+  key down
+  key return
+step games-file-1
+  key down
+step games-file-3
+  key down
+  key down
+step games-up
+  key left
+step many-open
+  key down
+  key down
+  key down
+  key down
+  key down
+  key down
+  key return
+  wait 1000
+step many-plus
+  type +
+step many-plus-2
+  type +
+step many-minus
+  type -
+step many-down-10
+  key down
+  key down
+  key down
+  key down
+  key down
+  key down
+  key down
+  key down
+  key down
+  key down
+step many-find-open
+  key cbm+space
+  wait 800
+step many-find-typed
+  type pic
+  wait 800
+step many-find-down
+  key down
+step many-find-closed
+  key runstop
+step many-up
+  key left
+step zips-open
+  key down
+  key down
+  key down
+  key down
+  key down
+  key down
+  key down
+  key return
+step zips-pack
+  key down
+step zips-single
+  key down
+step zips-up
+  key left
+step usb0-up-to-media
+  key left
+step flash-open
+  key down
+  key return
+  wait 1000
+step flash-dir-1
+  key down
+step flash-dir-2
+  key down
+step flash-up
+  key left
+step cor-again
+  key down
+  key down
+  key return
+  wait 1000
+  key down
+  key return
+  wait 1000
+  key down
+  key down
+step cor-add
+  key a
+  wait 15000
+step cor-add-twice
+  key a
+  wait 15000
+step menu-with-entry
+  key f1
+step menu-cursor-down
+  key down
+step menu-recheck
+  key r
+  wait 15000
+step menu-configs-overlay
+  key right
+  wait 1500
+step menu-overlay-down
+  key down
+step menu-overlay-default
+  key a
+step menu-overlay-rename
+  key r
+  wait 800
+step menu-overlay-rename-typed
+  type X
+step menu-overlay-rename-cancel
+  key runstop
+step menu-overlay-del-armed
+  key del
+step menu-overlay-del-cancel
+  key down
+step menu-overlay-del-bravo-armed
+  key del
+step menu-overlay-del-bravo-done
+  key del
+  wait 2500
+step menu-overlay-closed
+  key left
+step menu-find-open
+  key cbm+space
+  wait 800
+step menu-find-typed
+  type vic
+step menu-find-closed
+  key runstop
+step edit-menu
+  key f5
+step edit-default
+  key a
+step edit-config-next
+  key right
+step edit-config-next-2
+  key right
+step edit-config-prev
+  key left
+step edit-move-down
+  type -
+step edit-move-up
+  type +
+step edit-rename-open
+  key c
+  wait 800
+step edit-rename-typed
+  type Vic
+step edit-rename-done
+  key return
+  wait 1500
+step edit-rename-cancelled
+  key c
+  key runstop
+step edit-del-armed
+  key del
+step edit-del-cancelled
+  key up
+step net-page
+  key f7
+step net-find
+  key cbm+space
+  wait 800
+step net-find-nomatch
+  type zzq
+  wait 800
+step net-find-typed
+  key del
+  key del
+  key del
+  type ftp
+  wait 800
+step net-find-go
+  key return
+  wait 1200
+step net-back
+  key f7
+  wait 800
+step net-colours
+  key c
+  wait 1000
+step net-colours-r
+  key r
+step net-colours-g
+  key g
+step net-colours-b
+  key b
+step net-colours-k
+  key k
+step net-colours-h
+  key h
+step net-colours-x
+  key x
+step net-colours-multi
+  key X
+step net-colours-report
+  key p
+  wait 4000
+step net-colours-closed
+  key runstop
+step settings-page
+  key f8
+step settings-row-1
+  key up
+  key up
+  key up
+  key up
+  key up
+  key up
+  key up
+  key up
+  key up
+  key up
+  key up
+  key up
+  key up
+  key up
+step settings-row-2
+  key down
+step settings-row-3
+  key down
+step settings-row-4
+  key down
+step settings-row-5
+  key down
+step settings-row-6
+  key down
+step settings-row-7
+  key down
+step settings-row-8
+  key down
+step settings-row-9
+  key down
+step settings-row-10
+  key down
+step settings-row-11
+  key down
+step settings-row-12
+  key down
+step settings-row-13
+  key down
+step settings-row-14
+  key down
+step settings-row-last-down
+  key down
+step settings-power-off-asked
+  key return
+  wait 800
+step settings-power-off-no
+  key runstop
+step settings-power-cycle-asked
+  key up
+  key return
+  wait 800
+step settings-power-cycle-other-key
+  key down
+step settings-report
+  key up
+  key return
+  wait 6000
+step settings-top
+  key up
+  key up
+  key up
+  key up
+  key up
+  key up
+  key up
+  key up
+  key up
+  key up
+  key up
+  key up
+  key up
+  key up
+step settings-boot-last
+  key return
+step settings-boot-menu
+  key return
+step settings-boot-auto
+  key return
+step settings-boot-left
+  key left
+step settings-boot-right
+  key right
+step settings-coreapp
+  key down
+  key return
+  wait 800
+step settings-coreapp-back
+  key return
+  wait 800
+step settings-picture-row
+  key down
+step settings-picture-next-reverted
+  key right
+  wait 3000
+  key left
+  wait 3000
+step settings-picture-prev-reverted
+  key left
+  wait 3000
+  key runstop
+  wait 3000
+step settings-av
+  key down
+  key right
+step settings-av-2
+  key right
+step settings-av-3
+  key right
+step settings-avcol
+  key down
+  key right
+step settings-avcol-2
+  key right
+step settings-avcol-3
+  key right
+step settings-protect-on
+  key down
+  key return
+  wait 1500
+step settings-protect-off
+  key return
+  wait 1500
+step settings-wifi-open
+  key down
+  key return
+  wait 1500
+step wifi-down
+  key down
+step wifi-down-2
+  key down
+step wifi-radio-toggle
+  key up
+  key up
+  key return
+  wait 1500
+step wifi-radio-back
+  key return
+  wait 1500
+step wifi-dhcp-toggle
+  key down
+  key return
+step wifi-static-ip-open
+  key down
+  key return
+  wait 1000
+step wifi-static-ip-typed
+  key del
+  key del
+  key del
+  key del
+  key del
+  key del
+  key del
+  key del
+  key del
+  key del
+  key del
+  key del
+  key del
+  key del
+  key del
+  key del
+  type 192.168.1.50
+step wifi-static-ip-done
+  key return
+  wait 1500
+step wifi-static-dns
+  key down
+  key down
+  key down
+  key return
+  wait 1000
+  key del
+  key del
+  key del
+  key del
+  key del
+  key del
+  key del
+  key del
+  key del
+  key del
+  key del
+  key del
+  key del
+  key del
+  key del
+  key del
+  type 192.168.1.1
+  key return
+  wait 1500
+step wifi-dhcp-back
+  key up
+  key up
+  key up
+  key up
+  key return
+step wifi-scan
+  key s
+  wait 5000
+step wifi-scan-closed
+  key runstop
+  wait 1000
+step wifi-manual
+  key m
+  wait 1500
+step wifi-manual-typed
+  type HOMENET
+step wifi-manual-next
+  key return
+  wait 1500
+step wifi-manual-auth-down
+  key down
+step wifi-manual-auth-next
+  key return
+  wait 1500
+step wifi-manual-key-typed
+  type secret12
+step wifi-manual-done
+  key return
+  wait 5000
+step wifi-last
+  key l
+  wait 4000
+step wifi-disconnect
+  key d
+  wait 3000
+step wifi-forget-armed
+  key f
+step wifi-forget-other-key
+  key down
+step wifi-forget-yes
+  key f
+  key f
+  wait 3000
+step wifi-closed
+  key runstop
+step settings-ftp
+  key down
+  key return
+step settings-ftp-back
+  key return
+step settings-esp-pick
+  key down
+  key return
+  wait 1500
+step esp-pick-root
+  key left
+  key left
+  key left
+step esp-pick-folder
+  key down
+  key down
+  key right
+  wait 1000
+  key down
+  key down
+  key down
+  key right
+  wait 1000
+step esp-pick-v111
+  key down
+  key down
+  key down
+  key return
+  wait 6000
+step esp-pick-result-closed
+  key runstop
+  wait 1500
+step esp-pick-damaged
+  key f8
+  key return
+  wait 1500
+  key left
+  key left
+  key left
+  key down
+  key down
+  key right
+  wait 1000
+  key down
+  key down
+  key down
+  key right
+  wait 1000
+  key down
+  key return
+  wait 6000
+step esp-pick-damaged-closed
+  key runstop
+  wait 1500
+step esp-pick-not-cfw
+  key f8
+  key return
+  wait 1500
+  key left
+  key left
+  key left
+  key down
+  key down
+  key right
+  wait 1000
+  key down
+  key right
+  wait 1000
+  key down
+  key down
+  key return
+  wait 1500
+step esp-pick-cancel
+  key runstop
+  wait 1000
+step settings-cores-roms
+  key f8
+  key down
+  key return
+  wait 8000
+step cores-roms-down
+  key down
+step cores-roms-delete-asked
+  key del
+  wait 800
+step cores-roms-delete-no
+  key return
+  wait 1000
+step cores-roms-delete-yes-1
+  key del
+  wait 800
+  key y
+  wait 1500
+step cores-roms-delete-yes-2
+  key y
+  wait 3000
+step cores-roms-closed
+  key runstop
+step picture-page
+  key v
+  wait 1000
+step picture-down
+  key down
+step picture-apply-reverted
+  key return
+  wait 2500
+  key left
+  wait 2500
+step picture-apply-kept
+  key return
+  wait 2500
+  key space
+  wait 2000
+step picture-apply-timeout
+  key up
+  key return
+  wait 11000
+step picture-back-kept
+  key up
+  key return
+  wait 2500
+  key space
+  wait 2000
+step picture-page-closed
+  key runstop
+step settings-power-cycle-row
+  key f8
+  key up
+  key up
+  key up
+  key up
+  key up
+  key up
+  key up
+  key up
+  key up
+  key up
+  key up
+  key up
+  key up
+  key up
+  key down
+  key down
+  key down
+  key down
+  key down
+  key down
+  key down
+  key down
+  key down
+  key down
+  key down
+  key down
+step settings-power-cycle-yes-asked
+  key return
+  wait 800
+step settings-power-cycle-yes
+  key return
+  wait 4000
+step after-power-cycle
+  wait 3000
+
+# ==== 4. what changes a medium or the flash: copy, move, delete, unzip, convert, restore, update, format ==========================================
+scenario fileops stick=main,scratch sd=1
+step usb0-games
+  key f3
+  key down
+  key down
+  key return
+  key down
+  key down
+  key down
+  key down
+  key down
+  key return
+step game1
+  key down
+step copy-pick
+  key c
+step copy-pick-up
+  key left
+step copy-pick-docs
+  key down
+  key down
+step copy-pick-into-docs
+  key right
+step copy-done
+  key return
+  wait 4000
+step copy-again-pick
+  key f3
+  key c
+  key left
+  key down
+  key down
+  key right
+step copy-again-replace-asked
+  key return
+  wait 3000
+step copy-again-replace-no
+  key down
+  wait 1000
+step copy-third-pick
+  key c
+  key left
+  key down
+  key down
+  key right
+  key return
+  wait 3000
+step copy-third-replace-yes
+  key return
+  wait 4000
+step game2-move-pick
+  key down
+  key m
+  key left
+  key down
+  key down
+  key right
+step game2-moved
+  key return
+  wait 4000
+step game3-del-armed
+  key down
+step game3-del-1
+  key del
+step game3-del-2
+  key del
+  wait 3000
+step zips
+  key left
+  key left
+  key down
+  key down
+  key down
+  key return
+  wait 1500
+  key down
+  key return
+  wait 1000
+step zip-pack
+  key down
+step zip-pack-asked
+  key z
+  wait 3000
+step zip-pack-down
+  key down
+step zip-pack-into-folder
+  key return
+  wait 8000
+step zip-single
+  key f3
+  wait 1000
+  key up
+  key up
+  key up
+  key up
+  key up
+  key up
+  key down
+  key down
+  key down
+step zip-single-asked
+  key z
+  wait 3000
+step zip-single-here
+  key down
+  key return
+  wait 8000
+step zip-usb0-not-installed
+  key f3
+  wait 1000
+  key left
+  key left
+  key down
+  key down
+  key return
+  wait 1500
+  key up
+  key up
+  key up
+  key up
+  key up
+  key up
+  key down
+  key down
+  key down
+  key down
+  key down
+  key down
+  key down
+  key return
+  wait 1000
+  key down
+  key z
+  wait 3000
+step zip-usb0-not-installed-closed
+  key runstop
+  wait 1000
+step fw-folder
+  key f3
+  key left
+  key down
+  key down
+  key down
+  key down
+  key return
+step vendor-cfw
+  key down
+  key down
+  key down
+  key down
+  key down
+step convert-asked
+  key p
+  wait 6000
+step convert-yes
+  key return
+  wait 15000
+step convert-after
+  key f3
+  wait 1500
+step vendor-cfw-add
+  key a
+  wait 15000
+step vendor-entry-in-menu
+  key f1
+step vendor-entry-start-asked
+  key return
+  wait 4000
+step vendor-entry-start-no
+  key runstop
+  wait 1500
+step backup-cor
+  key f3
+  key up
+  key up
+  key up
+  key up
+  key up
+  key up
+  key up
+  key up
+  key down
+step restore-asked
+  key r
+  wait 6000
+step restore-no
+  key runstop
+  wait 1500
+step restore-again
+  key r
+  wait 6000
+step restore-again-no
+  key n
+  wait 1500
+step mc-update-restore
+  key f3
+  key down
+  key down
+step mc-update-restore-asked
+  key r
+  wait 5000
+step mc-update-restore-closed
+  key runstop
+  wait 1500
+step docs-folder
+  key left
+  key down
+  key down
+  key return
+step both-txu
+  key down
+  key down
+step update-asked
+  key u
+  wait 5000
+step update-yes
+  key y
+  wait 3000
+step update-write
+  key y
+  wait 60000
+step after-update
+  wait 5000
+step after-update-key
+  key runstop
+  wait 3000
+
+# ==== 4b. the format and the last restore of section 4, on a fresh start: section 4 put the vendor .cfw into the boot menu (vendor-cfw-add), and the first
+# start after it is a direct boot into that full firmware, which ue2emu cannot run. A write ends with a power cycle the emulator records and does not do:
+# the page says the restart did not happen, a key returns to the File Browser. The first start after an update is the scenario update-flow.
+scenario fileops-format stick=main,scratch sd=1
+step media-level
+  key f3
+  key left
+  key left
+  key left
+step usb1-selected
+  key down
+  key down
+  key down
+step format-asked
+  key f
+  wait 2000
+step format-typed-wrong
+  type NOPE
+step format-typed-wrong-return
+  key return
+  wait 1500
+step format-cleared
+  key del
+  key del
+  key del
+  key del
+step format-typed
+  type USB1
+step format-armed-timeout
+  key return
+  wait 13000
+step format-asked-again
+  key f
+  wait 2000
+  type USB1
+step format-confirm
+  key return
+  wait 2500
+  key return
+  wait 20000
+step format-done
+  key return
+  wait 3000
+step usb1-after-format
+  key return
+  wait 2000
+step restore-final-asked
+  key f3
+  key left
+  key left
+  key up
+  key up
+  key up
+  key down
+  key down
+  key return
+  wait 1500
+  key down
+  key down
+  key down
+  key down
+  key return
+  wait 1500
+  key down
+  key r
+  wait 6000
+step restore-final-yes
+  key y
+  wait 3000
+step restore-write
+  key y
+  wait 60000
+step after-restore
+  wait 5000
+step after-restore-key
+  key runstop
+  wait 3000
+
+# ==== 4c. the first start after an update (T299 D15: host.cfg [Setup] Wizard=update): the update tour, page by page, to the host menu =====
+scenario update-flow flash=updated stick=main
+step update-flow-1
+  wait 3000
+step update-flow-2
+  key return
+  wait 2500
+step update-flow-3
+  key return
+  wait 2500
+step update-flow-4
+  key return
+  wait 2500
+step update-flow-end
+  key return
+  wait 2500
+  key return
+  wait 2500
+  key return
+  wait 2500
+  key return
+  wait 2500
+  key return
+  wait 2500
+  key return
+  wait 2500
+  key return
+  wait 2500
+  key return
+  wait 2500
+step update-flow-closed
+  key f1
+  wait 2500
+
+# ==== 5. the core round: a core started from the boot menu and from F3, its menu, back to the host; the config overlay's start ======================================
+scenario core stick=main max=1800
+step cores-folder
+  key f3
+  key down
+  key down
+  key return
+  key down
+  key return
+  key down
+  key down
+step cor-add
+  key a
+  wait 15000
+step menu
+  key f1
+  wait 1500
+step start
+  key return
+  wait 60000
+step core-menu
+  hold ctrl
+  wait 300
+  restore
+  wait 300
+  release ctrl
+  wait 3000
+step core-f8
+  key f8
+  wait 1500
+step core-return-row
+  key down
+step back-on-host
+  key return
+  wait 40000
+step config-overlay
+  key right
+  wait 1500
+step config-charlie
+  key down
+  key down
+  key down
+step start-with-charlie
+  key return
+  wait 60000
+step core-menu-2
+  hold ctrl
+  wait 300
+  restore
+  wait 300
+  release ctrl
+  wait 3000
+step back-on-host-2
+  key f8
+  wait 1500
+  key down
+  key return
+  wait 40000
+step browse-start
+  key f3
+  key down
+  key down
+  key return
+  key down
+  key return
+  key down
+  key down
+step browse-start-s
+  key s
+  wait 60000
+step core-menu-3
+  hold ctrl
+  wait 300
+  restore
+  wait 300
+  release ctrl
+  wait 3000
+step back-on-host-3
+  key f8
+  wait 1500
+  key down
+  key return
+  wait 40000
+
+# ==== 6. 33 cores added one by one: the 33rd is refused, the menu scrolled and paged (T223) =========================================================
+scenario many stick=cores33 max=2400
+step cores-folder
+  key f3
+  key down
+  key down
+  key return
+  key down
+  key return
+step add-1-to-8
+  key down
+  key a
+  wait 14000
+  key down
+  key a
+  wait 14000
+  key down
+  key a
+  wait 14000
+  key down
+  key a
+  wait 14000
+  key down
+  key a
+  wait 14000
+  key down
+  key a
+  wait 14000
+  key down
+  key a
+  wait 14000
+  key down
+  key a
+  wait 14000
+step add-9-to-16
+  key down
+  key a
+  wait 14000
+  key down
+  key a
+  wait 14000
+  key down
+  key a
+  wait 14000
+  key down
+  key a
+  wait 14000
+  key down
+  key a
+  wait 14000
+  key down
+  key a
+  wait 14000
+  key down
+  key a
+  wait 14000
+  key down
+  key a
+  wait 14000
+step add-17-to-24
+  key down
+  key a
+  wait 14000
+  key down
+  key a
+  wait 14000
+  key down
+  key a
+  wait 14000
+  key down
+  key a
+  wait 14000
+  key down
+  key a
+  wait 14000
+  key down
+  key a
+  wait 14000
+  key down
+  key a
+  wait 14000
+  key down
+  key a
+  wait 14000
+step add-25-to-32
+  key down
+  key a
+  wait 14000
+  key down
+  key a
+  wait 14000
+  key down
+  key a
+  wait 14000
+  key down
+  key a
+  wait 14000
+  key down
+  key a
+  wait 14000
+  key down
+  key a
+  wait 14000
+  key down
+  key a
+  wait 14000
+  key down
+  key a
+  wait 14000
+step add-33-refused
+  key down
+  key a
+  wait 6000
+step menu-top
+  key f1
+  wait 3000
+step menu-down-14
+  key down
+  key down
+  key down
+  key down
+  key down
+  key down
+  key down
+  key down
+  key down
+  key down
+  key down
+  key down
+  key down
+  key down
+step menu-plus
+  type +
+step menu-plus-2
+  type +
+step menu-minus
+  type -
+step menu-last
+  key down
+  key down
+  key down
+  key down
+  key down
+  key down
+  key down
+  key down
+  key down
+  key down
+  key down
+  key down
+  key down
+  key down
+  key down
+  key down
+  key down
+step editor-last
+  key f5
+  wait 2000
+step editor-move-up
+  type +
+step editor-remove-armed
+  key del
+step editor-removed
+  key del
+  wait 2000
+step editor-top
+  key up
+  key up
+  key up
+  key up
+  key up
+  key up
+  key up
+  key up
+  key up
+  key up
+  key up
+  key up
+  key up
+  key up
+  key up
+  key up
+  key up
+  key up
+  key up
+  key up
+  key up
+  key up
+  key up
+  key up
+  key up
+  key up
+  key up
+  key up
+  key up
+  key up
+  key up
+  key up
+
+# ==== 7. the USB keyboard: Page Down / Page Up and the F keys of a PC keyboard (T211) ============================================================
+scenario usbkbd stick=main usbkbd=1
+step browse-many
+  usbkey f3
+  usbkey down
+  usbkey down
+  usbkey return
+  usbkey down
+  usbkey down
+  usbkey down
+  usbkey down
+  usbkey down
+  usbkey down
+  usbkey return
+  wait 1500
+step pagedown
+  usbkey pagedown
+step pagedown-2
+  usbkey pagedown
+step pageup
+  usbkey pageup
+step escape-up
+  usbkey escape
+step f1
+  usbkey f1
+step f8
+  usbkey f8
+step f8-up-down
+  usbkey down
+  usbkey down
+  usbkey up
+step f7
+  usbkey f7
+
+# ==== 8. other monitors: the mode the screen offers decides the layout and the Picture page (T187, S9) ==============================================
+scenario screen720 stick=main screen=720p60
+step menu
+step browse
+  key f3
+  key down
+  key down
+  key return
+step settings
+  key f8
+step picture
+  key v
+  wait 1000
+step picture-closed
+  key runstop
+scenario screen480 stick=main screen=480p60
+step menu
+step browse
+  key f3
+  key down
+  key down
+  key return
+step settings
+  key f8
+step settings-last
+  key down
+  key down
+  key down
+  key down
+  key down
+  key down
+  key down
+  key down
+  key down
+  key down
+  key down
+  key down
+  key down
+step picture
+  key v
+  wait 1000
+step picture-closed
+  key runstop
+
+# ==== 9. patches (.txp, T271): registered on the SD card, replaced, refused (no fit, damaged, a name too long); the Config menu's patch rows; a start that
+# needs the ESP32 at another version: the firmware's question, then the ESP32's, answered no (yes starts the vendor firmware: ue2emu halts there, see the
+# coverage list) ====================================================================================================================================
+scenario txp stick=txp sd=1 max=1800
+step cores
+  key f3
+  key down
+  key down
+  key return
+  key down
+  key return
+  wait 1500
+step add-fw121
+  key down
+  key a
+  wait 15000
+step add-fw130
+  key down
+  key a
+  wait 15000
+step txp-c
+  key down
+step txp-c-registered
+  key p
+  wait 6000
+step txp-c-replace-asked
+  key p
+  wait 4000
+step txp-c-replaced
+  key y
+  wait 6000
+step txp-d
+  key down
+  key p
+  wait 6000
+step txp-e-no-fit
+  key down
+  key p
+  wait 6000
+step txp-f-damaged
+  key down
+  key p
+  wait 6000
+step txp-g-esp130
+  key down
+  key p
+  wait 6000
+step txp-h-long-name
+  key down
+  key p
+  wait 4000
+step menu
+  key f1
+  wait 2500
+step config-overlay
+  key right
+  wait 2500
+step config-auto
+  key down
+  key down
+  key a
+  wait 1500
+step config-last
+  key down
+step start-asked
+  key return
+  wait 4000
+step esp-question
+  key return
+  wait 4000
+step esp-no
+  key n
+  wait 3000
+step esp-no-closed
+  key runstop
+  wait 1500
+
+scenario txp-nosd stick=txp
+step cores
+  key f3
+  key down
+  key down
+  key return
+  key down
+  key return
+  wait 1500
+step txp-selected
+  key down
+  key down
+  key down
+step txp-no-sd
+  key p
+  wait 3000

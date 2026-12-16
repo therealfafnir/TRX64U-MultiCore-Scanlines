@@ -7,14 +7,16 @@ Defender F5/input 2 task:Map buttons, pad 2
 Defender F8/expert 0 fixed:13:Actions
 Defender F8/expert 1 fixed:6:Restart core
 Defender F8/expert 2 fixed:7:Return to host menu
-Defender F8/expert 3 fixed:13:Network
-Defender F8/expert 4 fixed:9:WiFi
-Defender F8/expert 5 fixed:13:Support
-Defender F8/expert 6 fixed:8:Bug report
-Defender F8/expert 7 fixed:17:Keys and help
-Defender F8/expert 8 fixed:13:Reset
-Defender F8/expert 9 fixed:5:Reset to host defaults
-Defender F8/expert 10 fixed:13:Status
-Defender F8/expert 11 info:Build
-Defender F8/expert 12 info:ROMs
-Defender F8/expert 13 info:Libraries
+Defender F8/expert 3 fixed:18:Power cycle
+Defender F8/expert 4 fixed:19:Power off
+Defender F8/expert 5 fixed:13:Network
+Defender F8/expert 6 fixed:9:WiFi
+Defender F8/expert 7 fixed:13:Support
+Defender F8/expert 8 fixed:8:Bug report
+Defender F8/expert 9 fixed:17:Keys and help
+Defender F8/expert 10 fixed:13:Reset
+Defender F8/expert 11 fixed:5:Reset to host defaults
+Defender F8/expert 12 fixed:13:Status
+Defender F8/expert 13 info:Build
+Defender F8/expert 14 info:ROMs
+Defender F8/expert 15 info:Libraries

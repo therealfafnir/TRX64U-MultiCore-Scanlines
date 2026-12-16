@@ -26,14 +26,16 @@ Commodore PET F5/input 8 task:Map buttons, pad 2
 Commodore PET F8/expert 0 fixed:13:Actions
 Commodore PET F8/expert 1 fixed:6:Restart core
 Commodore PET F8/expert 2 fixed:7:Return to host menu
-Commodore PET F8/expert 3 fixed:13:Network
-Commodore PET F8/expert 4 fixed:9:WiFi
-Commodore PET F8/expert 5 fixed:13:Support
-Commodore PET F8/expert 6 fixed:8:Bug report
-Commodore PET F8/expert 7 fixed:17:Keys and help
-Commodore PET F8/expert 8 fixed:13:Reset
-Commodore PET F8/expert 9 fixed:5:Reset to host defaults
-Commodore PET F8/expert 10 fixed:13:Status
-Commodore PET F8/expert 11 info:Build
-Commodore PET F8/expert 12 info:ROMs
-Commodore PET F8/expert 13 info:Libraries
+Commodore PET F8/expert 3 fixed:18:Power cycle
+Commodore PET F8/expert 4 fixed:19:Power off
+Commodore PET F8/expert 5 fixed:13:Network
+Commodore PET F8/expert 6 fixed:9:WiFi
+Commodore PET F8/expert 7 fixed:13:Support
+Commodore PET F8/expert 8 fixed:8:Bug report
+Commodore PET F8/expert 9 fixed:17:Keys and help
+Commodore PET F8/expert 10 fixed:13:Reset
+Commodore PET F8/expert 11 fixed:5:Reset to host defaults
+Commodore PET F8/expert 12 fixed:13:Status
+Commodore PET F8/expert 13 info:Build
+Commodore PET F8/expert 14 info:ROMs
+Commodore PET F8/expert 15 info:Libraries

@@ -89,6 +89,8 @@ static const HcKey KEYMAP[] = {
     // F8
     K(HCX_SET, KEY_UP, CURSOR_UP), K(HCX_SET, KEY_DOWN, CURSOR_DOWN), K(HCX_SET, KEY_LEFT, SET_DEC), K(HCX_SET, KEY_RIGHT, SET_INC), K(HCX_SET, KEY_RETURN, SET_ACTIVATE),
     K(HCX_SET, KEY_SPACE, SET_INC),
+    // F8, the question of Power cycle / Power off (T305 D2, S5): RETURN says yes, every other key no
+    K(HCX_SET_ASK, KEY_RETURN, SET_POWER_YES), K(HCX_SET_ASK, KEY_ESCAPE, SET_POWER_NO), K(HCX_SET_ASK, HC_KEY_ANY, SET_POWER_NO),
     // F8, the WiFi page
     K(HCX_WIFI, KEY_ESCAPE, BACK), K(HCX_WIFI, KEY_BREAK, BACK), K(HCX_WIFI, KEY_UP, CURSOR_UP), K(HCX_WIFI, KEY_DOWN, CURSOR_DOWN),
     K(HCX_WIFI, KEY_LEFT, WIFI_DEC), K(HCX_WIFI, KEY_RIGHT, WIFI_INC), K(HCX_WIFI, KEY_RETURN, WIFI_ACTIVATE), K(HCX_WIFI, KEY_SPACE, WIFI_INC),
@@ -267,6 +269,7 @@ static const Seg F_EDIT_PLAIN[] = { SEL, S2("%/% move", ENTRY_MOVE_UP, ENTRY_MOV
                                     S1("% twice removes", ENTRY_REMOVE) };   // the same without "config of this core", for a selected row that has none
 static const Seg F_NET[] = { S1("% colours", NET_COLORS), PIC };
 static const Seg F_SET[] = { SEL, S3("%/% or % change", SET_DEC, SET_INC, SET_ACTIVATE), PIC };
+static const Seg F_SET_ASK[] = { S1("% yes", SET_POWER_YES), S1("% no", SET_POWER_NO) };          // T305 D2: the words of the question's note
 static const Seg F_CM_LIST[] = { S2("%/% scroll", CURSOR_UP, CURSOR_DOWN), S1("% delete the files that belong to no core", CORES_DELETE), S1("% back", BACK) };
 static const Seg F_CM_EMPTY[] = { S2("%/% scroll", CURSOR_UP, CURSOR_DOWN), S1("% back", BACK) };
 static const Seg F_CM_ASK1[] = { S1("% continues", CORES_YES), S1("% or any other key cancels (No)", CORES_NO) };
@@ -286,7 +289,7 @@ static const Foot FOOTS[HCF_N] = {
     FT(HCX_BROWSE_PICK, F_BR_PICK_COPY), FT(HCX_BROWSE_PICK, F_BR_PICK_MOVE), FT(HCX_BROWSE_ASK, F_BR_ASK), FT(HCX_BROWSE, F_BR_BACKUP), FT(HCX_BROWSE, F_BR_TXU),
     FT(HCX_BROWSE_INSPECT, F_BR_INSPECT), FT(HCX_BROWSE, F_BR_CFW), FT(HCX_EDIT, F_EDIT), FT(HCX_NET, F_NET), FT(HCX_SET, F_SET), FT(HCX_CORES, F_CM_LIST),
     FT(HCX_CORES_ASK1, F_CM_ASK1), FT(HCX_CORES_ASK2, F_CM_ASK2), FT(HCX_WIFI, F_WM), FT(HCX_CORES, F_CM_EMPTY), FT(HCX_PICMODES, F_PM), FT(HCX_CFG, F_CFG), FT(HCX_BROWSE, F_BR_ZIP),
-    FT(HCX_MENU, F_MENU_PLAIN), FT(HCX_BROWSE, F_BROWSE_PLAIN), FT(HCX_CFG, F_CFG_PLAIN), FT(HCX_EDIT, F_EDIT_PLAIN), FT(HCX_BROWSE, F_BR_TXP), FT(HCX_CFG, F_CFG_PATCH), FT(HCX_BROWSE_ASK_REG, F_BR_ASK_REG), FT(HCX_BROWSE, F_BR_PATCH),
+    FT(HCX_MENU, F_MENU_PLAIN), FT(HCX_BROWSE, F_BROWSE_PLAIN), FT(HCX_CFG, F_CFG_PLAIN), FT(HCX_EDIT, F_EDIT_PLAIN), FT(HCX_BROWSE, F_BR_TXP), FT(HCX_CFG, F_CFG_PATCH), FT(HCX_BROWSE_ASK_REG, F_BR_ASK_REG), FT(HCX_BROWSE, F_BR_PATCH), FT(HCX_SET_ASK, F_SET_ASK),
 };
 
 #define FOOT_MAX 240
@@ -328,6 +331,40 @@ const char *hc_foot(int foot)
         foot_done[foot] = true;
     }
     return foot_buf[foot];
+}
+
+// T299 S19: the segment of a view's bar that names `act` ("A auto"), as the first footer of that context that has one says it; false when none does
+bool hc_seg_text(int ctx, int act, char *out, int cap)
+{
+    out[0] = 0;
+    for (int f = 0; f < HCF_N && act > HCA_NONE; f++) {
+        const Foot &ft = FOOTS[f];
+        if (ft.ctx != ctx) {
+            continue;
+        }
+        for (int s = 0; s < ft.n; s++) {
+            const Seg &sg = ft.seg[s];
+            if (sg.a[0] != act && sg.a[1] != act && sg.a[2] != act) {
+                continue;
+            }
+            int p = 0, ai = 0;
+            for (const char *c = sg.pat; *c && p < cap - 1; c++) {
+                if (*c == '%') {
+                    char nm[16];
+                    hc_key_name(ctx, sg.a[ai++], nm, sizeof(nm));
+                    p += snprintf(out + p, cap - p, "%s", nm);
+                    if (p >= cap) {
+                        p = cap - 1;
+                    }
+                } else {
+                    out[p++] = *c;
+                    out[p] = 0;
+                }
+            }
+            return true;
+        }
+    }
+    return false;
 }
 
 const char *hc_foot_page(char *buf, int cap, const char *base, int ctx)
@@ -537,6 +574,8 @@ const char *hc_start_config(void) { return g_start_cfg; }
 
 static bool g_start_safe;
 void hc_start_safe_set(bool on) { g_start_safe = on; }
+static bool g_start_defaults;
+void hc_start_defaults_set(bool on) { g_start_defaults = on; }
 
 int hc_entry_remove(int i)
 {
@@ -694,7 +733,9 @@ const char *hc_start_sequence(const HcStartEntry &e, int mode, const HcStartHook
     snprintf(reccfg, sizeof(reccfg), "%s", cfgname);            // T290 D8: what boot behaviour Last starts with ("@<file>" for a patch: cfgname is cleared below)
     const bool safe = g_start_safe;                             // T224 D2: the same, for "Boot safe graphics mode"
     g_start_safe = false;
-    if (safe) {                                                 // T290 D8: safe mode is a one-off: Last records the core with its auto config, as a start by Auto does
+    const bool defaults = g_start_defaults;                     // T304 D3: the same, for "Start with default settings"
+    g_start_defaults = false;
+    if (safe || defaults) {                                     // T290 D8: safe mode is a one-off: Last records the core with its auto config, as a start by Auto does (T304 D3 too)
         int ei = hc_in_menu(e.path);
         snprintf(reccfg, sizeof(reccfg), "%s", ei >= 0 ? g_cfg.e[ei].defcfg : "");
     }
@@ -791,6 +832,12 @@ const char *hc_start_sequence(const HcStartEntry &e, int mode, const HcStartHook
                 g_plat.log(ln);
             }
         };
+        // T304 D1-D4: the config store of the stock firmwares: the store of the one that ran last is saved as its file, this one's file (or nothing, D2; or erased, D3) is put
+        // in place - after the last point to stop, before the start file, the record and the power cycle. Every start that writes the store takes part: a stock .cor and a
+        // .cfw/.ue2 (D4), the starts cfw_vendor names
+        if (g_plat.seesaw && !g_plat.seesaw(e.path, cfw_vendor(plan.info), defaults, h.progress, h.ctx, &why)) {
+            return why;
+        }
         hc_last_record(e.path, reccfg);
         // T297 D8: every large core (a stock firmware, ours too) starts by the one-shot record and the power cycle; the DFX cores never get here (they load through the ICAP).
         // T297 D16: not an own core whose application comes from the SD card (plan.app_sd): it hands over from here as in 0.3.1, no record, no power cycle.
@@ -860,6 +907,9 @@ const char *hc_start_sequence(const HcStartEntry &e, int mode, const HcStartHook
         if (h.abort_key(h.ctx)) {
             return CORE_LOADED_NOT_STARTED;
         }
+    }
+    if (g_plat.seesaw && !g_plat.seesaw(e.path, false, false, h.progress, h.ctx, &why)) {   // T304 D1: a core that is no stock firmware: the store of one that ran before it is saved
+        return why;
     }
     hc_last_record(e.path, reccfg);
     hv_av_core();                                               // T259 D33

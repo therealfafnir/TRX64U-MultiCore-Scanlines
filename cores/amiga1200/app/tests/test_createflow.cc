@@ -383,7 +383,7 @@ static void check_mount_folder()
         CHECK(r.m->picking());
         r.goto_folder("/usb0/games/hd");
         CHECK_STR(r.row0().c_str(), "Use this folder|");                  // not "Create here": nothing is created
-        CHECK_STR(r.m->status(), "Choose the folder; \"Use this folder\" takes it, <- goes up, ESC cancels");
+        CHECK_STR(r.m->status(), "Choose the folder; \"Use this folder\" takes it, LEFT goes up, <- cancels");
         r.m->key(KEY_RETURN);
         CHECK(r.m->entering());
         CHECK_STR(r.row0().c_str(), "Size of the disk in GB|1_");

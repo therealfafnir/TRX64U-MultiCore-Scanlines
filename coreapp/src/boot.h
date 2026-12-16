@@ -17,6 +17,9 @@ public:
     virtual void tick() = 0;
     // The ROM wait asks this every 50 ms: did the person ask to leave (RUN/STOP, ESC)? Only asked where the board offers the way back.
     virtual bool leave_asked() { return false; }
+    // T312 S3: the keys pressed since the last call, read once for both questions, so neither loses the other's key: *leave as leave_asked, *cancel for <- (the C64's
+    // left arrow, the USB keyboard's ESC: boot_cancel_key) while the restore at the start loads a medium in steps. The default asks leave_asked and never cancels.
+    virtual void keys(bool *leave, bool *cancel) { *leave = leave_asked(); *cancel = false; }
     // The host's own way back. False and a reason when it cannot (it does not come back otherwise).
     virtual bool return_to_host(char *msg, int n) { snprintf(msg, n, "no way back here"); return false; }
 };
@@ -25,6 +28,8 @@ public:
 bool boot_offers_return(const CoreCtx *c);
 // The keys that ask for it: the C64 matrix's RUN/STOP and the USB keyboard's ESC.
 bool boot_leave_key(int key);
+// T312 D4: the key that cancels a stepped load on the boot screen, as it cancels the menu's job: the C64's left arrow and the USB keyboard's ESC.
+bool boot_cancel_key(int key);
 
 enum BootResult {
     BOOT_RUNNING = 0,          // the core is released and runs

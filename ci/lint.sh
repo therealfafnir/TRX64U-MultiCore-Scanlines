@@ -200,6 +200,7 @@ check "treesync: persistent build tree touches only what changed (T174)" ci/test
 check "children table and workflows (D4, S6)" python3 ci/orchestrate.py check
 check "children table: graph, outputs, check (S6)" python3 -I ci/test_orchestrate.py
 check "version-only push (T293 S1)" python3 -I ci/test_plan_version.py
+check "a tree tested green is not tested again (T300 S6)" python3 -I ci/test_dispatch_green.py
 # T239.1 S6: no call of the Gitea API in ci/ or tools/ (releases and statuses are GitHub's now). The named exceptions are the Gitea read of the .cor import on the
 # Mac (D22) and the builder's fetch of a pinned finished .cor (ci/imports.py fetch, T239.3 D45: its URL comes from the builder's environment, not from a file). This file and the scanner's own selftest strings are not calls.
 check "no Gitea API calls (T239.1 S6)" bash -c '
@@ -220,7 +221,8 @@ check "entry names once (T276 P2, S4)" python3 -W ignore ci/test_entry_names.py
 check "package taken over: the choice (T276 S2, S3)" python3 -W ignore ci/test_promote.py
 check "package taken over and stamped (T276 S1)" python3 -W ignore tools/test_promote_package.py
 check "pre-release publication (T239.1 D1)" python3 -W ignore ci/test_publish_release.py
-check "SDK release publication (T261 D4)" python3 -W ignore ci/test_publish_sdk.py
+check "SDK release: once per version, from main (T303 D2, D3)" python3 -W ignore ci/test_publish_sdk.py
+check "SDK pipeline: publish decision, lanes, pin, pin pull requests (T303)" python3 -W ignore ci/test_sdk_pipeline.py
 check "select.sh" bash -c '
   t() { [ "$(env -i HOME="$HOME" PATH="$PATH" "${@:2}" ci/select.sh $1)" = "$EXPECT" ]; }
   EXPECT=no  t ue2 GITHUB_REF_NAME=main GITHUB_EVENT_NAME=push &&
@@ -255,8 +257,10 @@ gcheck tree "versions (T221 S2, base API lock T239.3 S5)" python3 tools/check_ve
 gcheck sdk "base API lock test (T239.3 S5)" python3 tools/test_sdk_api.py
 gcheck tree "version strings (T221 S1)" ci/test_version.sh
 check "workflow" python3 - <<'PY'
-import glob, os, sys, yaml
+import glob, os, re, sys, yaml
 ok = True
+# a job-level `uses:` is ./<file> in this repository, or another repository's workflow pinned to a 40-hex commit (the registry's publish-entry.yml, T239.4.5 D13)
+remote = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/\.github/workflows/[A-Za-z0-9_.-]+\.ya?ml@[0-9a-f]{40}")
 for p in glob.glob(".github/workflows/*.yml"):
     jobs = yaml.safe_load(open(p))["jobs"]
     for name, j in jobs.items():
@@ -264,8 +268,10 @@ for p in glob.glob(".github/workflows/*.yml"):
         for n in [needs] if isinstance(needs, str) else needs:
             if n not in jobs:
                 print(f"{p}: job {name} needs {n}, which does not exist"); ok = False
-        if "uses" in j and not os.path.exists(j["uses"]):
+        if "uses" in j and j["uses"].startswith("./") and not os.path.exists(j["uses"]):
             print(f"{p}: job {name} uses {j['uses']}, which does not exist"); ok = False
+        elif "uses" in j and not j["uses"].startswith("./") and not remote.fullmatch(j["uses"]):
+            print(f"{p}: job {name} uses {j['uses']}: another repository's workflow must be pinned to a 40-hex commit"); ok = False
 sys.exit(0 if ok else 1)
 PY
 # T109 D4: every simulation script is either registered in ci/sims.txt or excluded on purpose in

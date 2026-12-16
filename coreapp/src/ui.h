@@ -81,8 +81,12 @@ struct UiListProbe {
     int row_y[UI_PROBE_ROWS], row_h[UI_PROBE_ROWS], lab_cy[UI_PROBE_ROWS], val_cy[UI_PROBE_ROWS];
     char lab[UI_PROBE_ROWS][64], val[UI_PROBE_ROWS][64];
     bool row_has_val[UI_PROBE_ROWS];
+    bool sel_boxed;                       // T307 D6 (ui_home_probe): the selected row lies whole inside every box that holds it
 };
 bool ui_list_probe(UiListProbe *p);
+// T307 D6: Home's rows as drawn, in screen coordinates: the window over its rows, their room in the session panel (rows_top, rows_bottom), the selected row, the position label.
+// False when Home's rows are not the page.
+bool ui_home_probe(UiListProbe *p);
 // T207: the status line of the pane's foot as drawn (pane-relative; txt = its text), for the bench: it must lie below the last drawn row and inside the pane.
 bool ui_status_probe(int *x1, int *y1, int *x2, int *y2, char *txt, int n);
 // Window moves and changed rows served by writing the rows again instead of building the pane (T104, 2026-10-22).

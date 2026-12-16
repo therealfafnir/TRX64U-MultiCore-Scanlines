@@ -1,6 +1,7 @@
 // T297 S6: the start panel is drawn at most twice a second (drawgate.h), a step change forced draws included; a held-back step is drawn at the next due draw, and the urgent
 // draws (the first picture, the failure text, the last one before the hand-over) are never held back. A fake clock and a draw counter around the gate, as hostui.cc's
-// start_screen_update uses it; the wiring in hostui.cc (progress asks for no forced draw, the row label comes from the message, the step's own name) is read from its source.
+// start_screen_update uses it; the wiring in hostui.cc (progress forces no draw but a new line after the hand-over step, T304; the row label comes from the message, the step's own name)
+// is read from its source.
 #include "drawgate.h"
 #include <stdio.h>
 #include <string.h>
@@ -68,7 +69,9 @@ int main(int argc, char **argv)
         size_t pr = src.find("static int progress(int step, int pct, const char *msg, void *)");
         size_t pe = src.find("// hint_r:", pr);
         std::string body = pr != std::string::npos && pe != std::string::npos ? src.substr(pr, pe - pr) : "";
-        CHECK(!body.empty() && body.find("start_screen_update(false);") != std::string::npos && body.find("start_screen_update(newstep)") == std::string::npos);
+        // T304 (UX review): the one forced draw progress asks for is a new line after the hand-over step (the settings seesaw's line); a step change is never forced
+        CHECK(!body.empty() && body.find("start_screen_update(step >= STEP_HANDOVER && st_msg[0] && strcmp(st_msg, st_shown_msg) != 0);") != std::string::npos &&
+              body.find("start_screen_update(newstep)") == std::string::npos && body.find("start_screen_update(true)") == std::string::npos);
         CHECK(body.find("snprintf(st_msg") != std::string::npos);                       // the message names the row (D6): "Copying core to flash: application"
         CHECK(in("dg_due(st_gate, now_ms(), force)"));
         CHECK(in("\"Copying core to flash...\""));

@@ -1,6 +1,7 @@
 #include "hotkeys.h"
 #include "baseset.h"
 #include "menubuild.h"
+#include "menutree.h"
 #include "ops.h"
 #include "ops_glue.h"
 #include "io.h"
@@ -111,14 +112,21 @@ static bool is_mod(const HkMap &m, int k)
     return k == m.mod_a || k == m.mod_b;
 }
 
-// T228 R1: the keys of a map by the action's bit: the fixed actions 0 .. HK_NACT-1, then the hotkey tasks HK_NACT + j (j < m.ntask)
+// T228 R1: the keys of a map by the action's bit: the fixed actions 0 .. HK_NACT-1, then the hotkey tasks HK_NACT + j (j < m.ntask); T305: the system actions
+// HK_SYS_BIT + s (s < m.nsys). A bit with no key (a task the core does not have) gives HK_NONE.
 static int n_keys(const HkMap &m)
 {
-    return HK_NACT + (m.ntask < HK_TASKS_MAX ? m.ntask : HK_TASKS_MAX);
+    return m.nsys ? HK_SYS_BIT + (m.nsys < HK_NSYS ? m.nsys : HK_NSYS) : HK_NACT + (m.ntask < HK_TASKS_MAX ? m.ntask : HK_TASKS_MAX);
 }
 static int key_at(const HkMap &m, int a)
 {
-    return a < HK_NACT ? m.act[a] : m.task[a - HK_NACT];
+    if (a < HK_NACT) {
+        return m.act[a];
+    }
+    if (a < HK_SYS_BIT) {
+        return a - HK_NACT < m.ntask ? m.task[a - HK_NACT] : HK_NONE;
+    }
+    return a - HK_SYS_BIT < m.nsys && a - HK_SYS_BIT < HK_NSYS ? m.sys[a - HK_SYS_BIT] : HK_NONE;
 }
 
 void hk_regs(const HkMap &m, uint8_t out[HK_NREGS])
@@ -316,6 +324,12 @@ static const BaseRow *item_row(int a)
 {
     return a >= 0 && a < HKA_CORE ? menu_base_row(HK_OP, g_item_keys[a]) : 0;
 }
+// T305 D3: the items of the system actions (HKS_*), rows of the base UI TOML like the six above, default Off
+static const char *const g_sys_keys[HK_NSYS] = { "Hotkey power cycle", "Hotkey power off" };
+static const BaseRow *sys_row(int s)
+{
+    return s >= 0 && s < HK_NSYS ? menu_base_row(HK_OP, g_sys_keys[s]) : 0;
+}
 static ItemDef item_of(const HkSpec *sp, int a)
 {
     if (a == HKA_CORE) {
@@ -410,12 +424,17 @@ static int task_default(const CoreDesc *d, const int *idx, int j)
 // The items of a map by the action's bit (n_keys, key_at): does action a have an item in this core, and which (key, label)?
 static bool has_item(const HkSpec *sp, int nt, int a)
 {
-    return a < HK_NACT ? a < n_items(sp) : a - HK_NACT < nt;
+    return a < HK_NACT ? a < n_items(sp) : a < HK_SYS_BIT ? a - HK_NACT < nt : (sp && a - HK_SYS_BIT < HK_NSYS);
 }
 static ItemDef item_at(const CoreDesc *d, int a)
 {
     if (a < HK_NACT) {
         return item_of(spec_of(d), a);
+    }
+    if (a >= HK_SYS_BIT) {
+        const BaseRow *r = sys_row(a - HK_SYS_BIT);
+        ItemDef s = { r ? g_sys_keys[a - HK_SYS_BIT] : 0, r && r->label ? r->label : (r ? g_sys_keys[a - HK_SYS_BIT] : 0) };
+        return s;
     }
     int idx[HK_TASKS_MAX];
     const int nt = hk_tasks(d, idx);
@@ -441,7 +460,7 @@ const char *hk_extend(const CoreDesc *d, CoreDesc *out, Setting *store)
             return 0;
         }
     }
-    if (d->nsettings + 1 + n_items(sp) > SETTINGS_MAX) {
+    if (d->nsettings + 1 + n_items(sp) + HK_NSYS > SETTINGS_MAX) {
         return "settings: no room for the Hotkey items the application adds";
     }
     const BaseRow *mrow = menu_base_row(HK_OP, HK_KEY_MOD), *krow = item_row(HKA_MENU);
@@ -451,6 +470,11 @@ const char *hk_extend(const CoreDesc *d, CoreDesc *out, Setting *store)
     }
     for (int a = 0; a < HKA_CORE; a++) {
         if (!item_row(a) || item_row(a)->nvalues != HK_NKEYS + 1) {
+            return "settings: the base UI TOML has no hotkey rows that fit the map";
+        }
+    }
+    for (int i = 0; i < HK_NSYS; i++) {
+        if (!sys_row(i) || sys_row(i)->nvalues != HK_NKEYS + 1) {
             return "settings: the base UI TOML has no hotkey rows that fit the map";
         }
     }
@@ -491,6 +515,13 @@ const char *hk_extend(const CoreDesc *d, CoreDesc *out, Setting *store)
                 s.def = 0;                                 // no key: the J combination reaches the C64 as it is
             }
         }
+    }
+    for (int i = 0; i < HK_NSYS; i++) {                    // T305 D3: Power cycle, Power off, after the actions; no default key
+        Setting &s = store[n++];
+        menu_base_setting(s, *sys_row(i));
+        s.key = g_sys_keys[i];
+        s.values = pc ? g_pc_vals : krow->values;           // the pick "hotkeys.keys"
+        s.def = 0;
     }
     out->settings = store;
     out->nsettings = n;
@@ -563,6 +594,10 @@ HkMap hk_map_of(const CoreCtx *c)
         return m;
     }
     m = sp->def;
+    m.nsys = HK_NSYS;                                          // T305: the system actions have no key until the settings give one (no default, D3)
+    for (int s = 0; s < HK_NSYS; s++) {
+        m.sys[s] = HK_NONE;
+    }
     int idx[HK_TASKS_MAX];
     m.ntask = (uint8_t)hk_tasks(c->desc, idx);                 // T228 R1: the hotkey tasks, their default keys until the settings say otherwise
     for (int j = 0; j < HK_TASKS_MAX; j++) {
@@ -581,6 +616,9 @@ HkMap hk_map_of(const CoreCtx *c)
         m.mod_b = g_pre[v].b;
     }
     for (int a = 0; a < n_keys(m); a++) {
+        if (a >= HK_SYS_BIT && !menu_fixed_stands(c->merge, hk_sys_kind(a - HK_SYS_BIT))) {
+            continue;                                      // T305 review: the core's own row replaced the F8 row (its hotkey row is gone too): no key, never a menu without the question
+        }
         const char *key = has_item(sp, m.ntask, a) ? item_at(c->desc, a).key : 0;
         int j = key ? c->settings->find(key) : -1;
         if (j < 0) {
@@ -590,13 +628,34 @@ HkMap hk_map_of(const CoreCtx *c)
         const uint8_t k = w <= 0 || w > HK_NKEYS ? HK_NONE : (uint8_t)(w - 1);
         if (a < HK_NACT) {
             m.act[a] = k;
-        } else {
+        } else if (a < HK_SYS_BIT) {
             m.task[a - HK_NACT] = k;
+        } else {
+            m.sys[a - HK_SYS_BIT] = k;
+        }
+    }
+    // T305 (third review): a system action's stored key never doubles the key of a fixed action or of an earlier system action either. Its key is kept while a
+    // core's own row replaces the action (no key then, above): if that row goes (its library refused), the old key comes back and may be one learned meanwhile.
+    for (int s = 0; s < HK_NSYS; s++) {
+        for (int a = 0; a < HK_NACT && m.sys[s] != HK_NONE; a++) {
+            if (m.act[a] == m.sys[s]) {
+                m.sys[s] = HK_NONE;
+            }
+        }
+        for (int r = 0; r < s && m.sys[s] != HK_NONE; r++) {
+            if (m.sys[r] == m.sys[s]) {
+                m.sys[s] = HK_NONE;
+            }
         }
     }
     for (int j = 0; j < m.ntask; j++) {                    // gate fix 3: a task's key (default or stored) never doubles the key of a fixed action or of an earlier task
         for (int a = 0; a < HK_NACT && m.task[j] != HK_NONE; a++) {
             if (m.act[a] == m.task[j]) {
+                m.task[j] = HK_NONE;
+            }
+        }
+        for (int s = 0; s < HK_NSYS && m.task[j] != HK_NONE; s++) {      // T305: nor the key a system action was given
+            if (m.sys[s] == m.task[j]) {
                 m.task[j] = HK_NONE;
             }
         }
@@ -743,6 +802,32 @@ void hk_task_keys_text(const CoreCtx *c, int ti, char *out, int n)
     }
 }
 
+int hk_sys_of(const Setting &s)
+{
+    for (int i = 0; s.key && i < HK_NSYS; i++) {
+        if (!strcasecmp(s.key, g_sys_keys[i]) && hk_is_generic(s)) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+int hk_sys_kind(int s)
+{
+    return s == HKS_POWER_CYCLE ? EK_POWER_CYCLE : EK_POWER_OFF;
+}
+
+bool hk_sys_ask(CoreCtx *c, int s, char *line, int n)
+{
+    if (s < 0 || s >= HK_NSYS) {
+        snprintf(line, n, "No such hotkey");
+        return false;
+    }
+    c->want_ask = (uint8_t)hk_sys_kind(s);
+    snprintf(line, n, "%s: the menu asks first", s == HKS_POWER_CYCLE ? "Power cycle" : "Power off");
+    return true;
+}
+
 bool hk_reset(CoreCtx *c, char *line, int n)
 {
     static OpResult r;
@@ -868,7 +953,7 @@ static int action_of(const CoreCtx *c, int set)
     }
     int idx[HK_TASKS_MAX];
     const int nt = hk_tasks(c->desc, idx);
-    for (int a = 0; a < HK_NACT + nt; a++) {
+    for (int a = 0; a < HK_SYS_BIT + HK_NSYS; a++) {              // the actions, the tasks, the system actions (T305)
         const char *k = has_item(sp, nt, a) ? item_at(c->desc, a).key : 0;
         if (k && !strcasecmp(k, c->desc->settings[set].key)) {
             return a;
@@ -930,7 +1015,7 @@ int hk_learn_value(CoreCtx *c, int set, const HkKeys &got, char *line, int n)
             }
             for (int act = 0; sp && act < n_keys(m); act++) {                   // a modifier key may not be the key of a hotkey
                 const int ak = key_at(m, act);
-                if (has_item(sp, m.ntask, act) && (ak == g_pre[p].a || ak == g_pre[p].b)) {
+                if (has_item(sp, m.ntask, act) && ak != HK_NONE && (ak == g_pre[p].a || ak == g_pre[p].b)) {    // an action with no key (Off, T305's system actions) matches no preset's empty second key
                     { char kb[8]; snprintf(line, n, "%s is already %s", key_say(sp, ak, kb), item_at(c->desc, act).label); }
                     return -1;
                 }
@@ -1033,6 +1118,12 @@ bool HkLoop::perform(CoreCtx *c, uint32_t f, char *line, int n)
     for (int j = 0; j < HK_TASKS_MAX; j++) {                     // T228 R1: the core's hotkey tasks (a screen of the menu: the caller opens it)
         if (f & (1u << (HK_NACT + j))) {
             hk_run_task(c, j, line, n);
+            show = true;
+        }
+    }
+    for (int s = 0; s < HK_NSYS; s++) {                          // T305 S3: Power cycle, Power off: the question of the F8 row (the caller opens the menu)
+        if (f & (1u << (HK_SYS_BIT + s))) {
+            hk_sys_ask(c, s, line, n);
             show = true;
         }
     }

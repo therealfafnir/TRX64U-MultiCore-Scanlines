@@ -131,14 +131,18 @@ firmware that is running.` A backup of the host cannot bring the running firmwar
 it still fails, it stops with `Update FAILED:` and the name of the part, and `Do NOT switch off.` Do not switch off. Report the screen (15.4).
 
 2.5.3 At the end the updater shows `Update OK, installed <id>` and `First start: <name>` and `C= at power-on shows the menu.` Then it
-switches the board off.
+switches the board off. When the flash drive holds `/Flash/trx/host.cfg` (the host has started on this board before), the updater writes
+`Wizard=update` into its section `[Setup]` and shows `The next start shows what is new (host.cfg).`: the next start of the host plays the update
+flow once (3.2.4). When that file cannot be read or written, it shows `host.cfg not read: no update tour at the next start.` or `host.cfg not written:
+no update tour at the next start.`; the update itself is complete. A new installation has no `host.cfg` yet: the host makes it at its first start
+and shows the setup wizard.
 
 ## 2.6 Power cycle
 
 2.6.1 Switch the power off, wait a few seconds, then switch it on.
 
-2.6.2 The host starts. At this first start of a new installation the host menu comes up with the setup wizard (3.2.4); an update of an installed
-host does not show it. The boot behaviour is `Auto` and the default
+2.6.2 The host starts. At this first start of a new installation the host menu comes up with the setup wizard (3.2.4); after an update of an installed
+host it comes up with the update flow once (2.5.3, 3.2.8). The boot behaviour is `Auto` and the default
 entry is the backup of the old firmware (2.4.6). From the next power cycle on, the board therefore starts the old firmware, as before the install,
 and the host menu does not show. At its first start the host writes the bitstream of the old firmware once into the flash drive (`/Flash/legacy`, 13.2.6); later starts only check that file. Without a backup `.cor` the default is the first core that the updater added.
 
@@ -159,7 +163,7 @@ are in 4.7.
         <name>.cfg       its settings
         roms/            its ROM files (chapter 12)
         saves/           what it saves
-        configs/         its named configs, <config>.cfg, up to 16
+        configs/         its named configs, <config>.cfg, up to 64
 anywhere                 your media: .adf .hdf .atr .xex .d64 .prg .nes .dsk ...
 ```
 

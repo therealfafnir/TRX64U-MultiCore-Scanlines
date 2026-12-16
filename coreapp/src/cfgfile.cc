@@ -152,3 +152,107 @@ bool cfgfile_end(char *out, int max, int *pos)
 {
     return put(out, max, pos, "\n");
 }
+
+// T299 D15: the section of a whole file (moved here from hostcfg.cc, unchanged, so the host and the updater find it alike)
+bool cfgfile_section(const char *t, int len, const char *name, int *start, int *end)
+{
+    int p = 0;
+    bool in = false;
+    while (p < len) {
+        int e = p;
+        while (e < len && t[e] != '\n') {
+            e++;
+        }
+        int next = (e < len) ? e + 1 : e;
+        if (t[p] == '[') {
+            if (in) {
+                *end = p;
+                return true;
+            }
+            char head[96];
+            int l = e - p;
+            while (l > 0 && (t[p + l - 1] == '\r' || t[p + l - 1] == ' ')) {
+                l--;
+            }
+            if (l >= 2 && l < (int)sizeof(head) && t[p + l - 1] == ']') {
+                memcpy(head, t + p + 1, l - 2);
+                head[l - 2] = 0;
+                if (!strcasecmp(head, name)) {
+                    *start = p;
+                    in = true;
+                }
+            }
+        }
+        p = next;
+    }
+    if (in) {
+        *end = len;
+    }
+    return in;
+}
+
+// text[a..b) is replaced by the n bytes of s; false when the result and its 0 would not fit max
+static bool splice(char *text, int *len, int max, int a, int b, const char *s, int n)
+{
+    if (*len - (b - a) + n >= max) {
+        return false;
+    }
+    memmove(text + a + n, text + b, *len - b);
+    memcpy(text + a, s, n);
+    *len += n - (b - a);
+    text[*len] = 0;
+    return true;
+}
+
+bool cfgfile_set(char *text, int *len, int max, const char *store, const char *key, const char *value)
+{
+    char line[200];
+    int n = 0;
+    if (!cfgfile_item(line, (int)sizeof(line), &n, key, value)) {
+        return false;                                              // "key=value\n"
+    }
+    int a, b;
+    if (!cfgfile_section(text, *len, store, &a, &b)) {
+        char sec[260];
+        int m = 0;
+        if (*len > 0 && text[*len - 1] != '\n' && !put(sec, (int)sizeof(sec), &m, "\n")) {
+            return false;
+        }
+        if (!cfgfile_begin(sec, (int)sizeof(sec), &m, store) || !put(sec, (int)sizeof(sec), &m, line) || !cfgfile_end(sec, (int)sizeof(sec), &m)) {
+            return false;
+        }
+        return splice(text, len, max, *len, *len, sec, m);
+    }
+    int p = a, after = -1;                                         // after: the byte after the section's last item line (the header's, while it has none)
+    while (p < b) {
+        int e = p;
+        while (e < b && text[e] != '\n') {
+            e++;
+        }
+        int next = (e < b) ? e + 1 : e;
+        if (p == a) {
+            after = next;                                          // the header line
+        } else {
+            const char *s = skip_space(text + p);
+            const char *eq = (const char *)memchr(s, '=', e - (int)(s - text));
+            if (eq && *s != '#' && *s != ';') {
+                int kl = (int)(eq - s);
+                while (kl > 0 && (s[kl - 1] == ' ' || s[kl - 1] == '\t')) {
+                    kl--;
+                }
+                if (kl == (int)strlen(key) && !strncasecmp(s, key, kl)) {
+                    int le = e > p && text[e - 1] == '\r' ? e - 1 : e;
+                    return splice(text, len, max, p, le, line, n - 1);   // the line without its newline: the old one's stays
+                }
+                after = next;
+            }
+        }
+        p = next;
+    }
+    if (after > 0 && after <= *len && text[after - 1] != '\n') {
+        char nl[220] = "\n";
+        memcpy(nl + 1, line, n + 1);
+        return splice(text, len, max, after, after, nl, n + 1);   // the section's last line had no newline (the end of the file)
+    }
+    return splice(text, len, max, after, after, line, n);
+}

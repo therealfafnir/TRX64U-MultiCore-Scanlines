@@ -772,7 +772,7 @@ int main()
     {   // the hotkey's item and default key in the F8 list; C64 mode shows the VIC, Z80 mode leaves the picture
         CoreDesc o; static Setting store[SETTINGS_MAX];
         CHECK(!hk_extend(&c128_desc, &o, store));
-        CHECK_EQ(o.nsettings, c128_desc.nsettings + 1 + HK_NACT);
+        CHECK_EQ(o.nsettings, c128_desc.nsettings + 1 + HK_NACT + HK_NSYS);   // T305: the system actions (power cycle, power off) are rows too
         int k = -1;
         for (int i = 0; i < o.nsettings; i++) if (!strcmp(o.settings[i].key, "Hotkey picture 40/80")) k = i;
         CHECK(k >= 0);

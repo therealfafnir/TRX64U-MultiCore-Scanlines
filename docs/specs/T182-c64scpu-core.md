@@ -195,6 +195,10 @@ Every part of §1 has a scenario and every scenario solves one part: P1 S3 S9 S1
   it is on `main` (steps 1-6 and 8: 65816 at 20 MHz, SuperRAM, mirroring, IRQ/vectors, speed switch, JiffyDOS, drive), marked experimental;
   the release notes say REU, cartridges and Mount & Run are missing and come with step 7, which continues on `t182-step7`. The user supplies
   the SuperCPU ROM in `/SD/cores/c64scpu/roms/`.
+- **D18 (Alex, 2026-12-14, asked whether the SuperCPU had an REU: "the 16 MB RAM the thing has anyway"; then: "Yes, REU out exactly"):** the REU leaves
+  the C64SCPU core. A SuperCPU has no REU; its software uses its own SuperRAM (up to 16 MB, addressed by the 65816 directly). D15 changes: step 7 is
+  the cartridge behind the 65816 and the app's Mount & Run, without the REU; it is built as T310. D10-D12 and D16 (REU DMA, window, the REU fix) no
+  longer apply to this core; gaps (a), (c), (d), (e) of 5.9 go with the REU, (b) and (f) stay for the app's DMA.
 
 ### Technical proposals (step 1, 2026-11-04; **proposed, coordinator** - none of this is an Alex decision until it is recorded as D8 and up)
 

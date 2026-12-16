@@ -12,6 +12,10 @@ T="$T/hostcfg"; mkdir -p "$T"
 INC=(-I"$ROOT/tests/hostapp/cfgstub" -I"$ROOT/tests/hostapp/stubfs" -I"$ROOT/host/app/lib" -I"$ROOT/coreapp/src" -I"$HS/components" -I"$HS/filesystem" -I"$HS/filemanager" -I"$HS/io/flash"
      -I"$HS/infra" -I"$HS/system" -I"$HS/userinterface")
 TEST="$ROOT/tests/hostapp/test_hostcfg.cc"
+# T299 D15: the updater writes [Setup] Wizard=update with its copy of cfgfile.cc (its build sees vendor/gideon only): the same file as the host's
+for f in cfgfile.h cfgfile.cc; do
+  cmp -s "$ROOT/coreapp/src/$f" "$ROOT/vendor/gideon/software/application/update_u2p/$f" || { echo "FAIL: $f differs between coreapp/src and vendor/gideon (update_trx.cc)" >&2; exit 1; }
+done
 srcs=("$HS/components/config.cc" "$HS/components/mystring.cc" "$ROOT/coreapp/src/hostcfg.cc" "$ROOT/coreapp/src/cfgfile.cc" "$ROOT/host/app/lib/hostsetup_board.cc" "$HS/components/init_function.cc")   # T294: the [Setup] store as the board registers it
 c++ -std=gnu++14 -w -g -DU64=2 -DRUNS_ON_PC "${INC[@]}" -o "$T/test_hostcfg" "$TEST" "${srcs[@]}" 2>&1 | head -30
 "$T/test_hostcfg" | tail -3
@@ -54,6 +58,5 @@ hc_mutant s1_write_fail_lands "$HC" 'perl:s/(write failed\\n"\);\n\s*)return fal
 hc_mutant d20_update_due "$ROOT/host/app/lib/hostsetup_board.cc" 's/setup_config\[0\].def = hostcfg_available() \&\& hostcfg_is_new() ? WIZ_NEW : WIZ_NONE;/setup_config[0].def = WIZ_NEW;/'
 # T294 D20: the new file is not marked new -> the first start of a new installation (and the boot after a recovery start that made the file) shows nothing
 hc_mutant d20_new_not_written "$ROOT/host/app/lib/hostsetup_board.cc" 's/setup_config\[0\].def = hostcfg_available() \&\& hostcfg_is_new() ? WIZ_NEW : WIZ_NONE;/setup_config[0].def = WIZ_NONE;/'
-# T294 D20: update counts as due -> Wizard=update (T299's, from 0.3.3) shows the setup wizard in 0.3.2
-hc_mutant d20_update_shown "$ROOT/host/app/lib/hostsetup_board.cc" 's/cfg->get_value(CFG_SETUP_WIZARD) == WIZ_NEW;/cfg->get_value(CFG_SETUP_WIZARD) != WIZ_NONE;/'
+# (T294's control d20_update_shown is gone: T299 S2 makes Wizard=update due)
 echo "run_hostcfg: ok"

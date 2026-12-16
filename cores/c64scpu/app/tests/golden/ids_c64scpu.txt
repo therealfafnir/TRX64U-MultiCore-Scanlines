@@ -17,14 +17,16 @@ C64 with SuperCPU F5/input 2 set:Mouse Sensitivity
 C64 with SuperCPU F8/expert 0 fixed:13:Actions
 C64 with SuperCPU F8/expert 1 fixed:6:Restart core
 C64 with SuperCPU F8/expert 2 fixed:7:Return to host menu
-C64 with SuperCPU F8/expert 3 fixed:13:Network
-C64 with SuperCPU F8/expert 4 fixed:9:WiFi
-C64 with SuperCPU F8/expert 5 fixed:13:Support
-C64 with SuperCPU F8/expert 6 fixed:8:Bug report
-C64 with SuperCPU F8/expert 7 fixed:17:Keys and help
-C64 with SuperCPU F8/expert 8 fixed:13:Reset
-C64 with SuperCPU F8/expert 9 fixed:5:Reset to host defaults
-C64 with SuperCPU F8/expert 10 fixed:13:Status
-C64 with SuperCPU F8/expert 11 info:Build
-C64 with SuperCPU F8/expert 12 info:ROMs
-C64 with SuperCPU F8/expert 13 info:Libraries
+C64 with SuperCPU F8/expert 3 fixed:18:Power cycle
+C64 with SuperCPU F8/expert 4 fixed:19:Power off
+C64 with SuperCPU F8/expert 5 fixed:13:Network
+C64 with SuperCPU F8/expert 6 fixed:9:WiFi
+C64 with SuperCPU F8/expert 7 fixed:13:Support
+C64 with SuperCPU F8/expert 8 fixed:8:Bug report
+C64 with SuperCPU F8/expert 9 fixed:17:Keys and help
+C64 with SuperCPU F8/expert 10 fixed:13:Reset
+C64 with SuperCPU F8/expert 11 fixed:5:Reset to host defaults
+C64 with SuperCPU F8/expert 12 fixed:13:Status
+C64 with SuperCPU F8/expert 13 info:Build
+C64 with SuperCPU F8/expert 14 info:ROMs
+C64 with SuperCPU F8/expert 15 info:Libraries

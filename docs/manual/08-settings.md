@@ -15,10 +15,10 @@ The host applies every change at once. The note shows the result in the place of
 | Key | Action |
 |---|---|
 | **UP**, **DOWN** | Select a row |
-| **LEFT**, **RIGHT**, **RETURN**, **SPACE** | Change the value. On the rows `WiFi`, `Inspect .cfw/.ue2 for ESP32`, `Cores and ROMs`, `Setup` and `Bug report` only **RIGHT**, **RETURN** and **SPACE** act. On `Picture` only **RETURN** acts: it opens the Picture page |
+| **LEFT**, **RIGHT**, **RETURN**, **SPACE** | Change the value. On the rows `WiFi`, `Inspect .cfw/.ue2 for ESP32`, `Cores and ROMs`, `Setup`, `Bug report`, `Power cycle` and `Power off` only **RIGHT**, **RETURN** and **SPACE** act. On `Picture` only **RETURN** acts: it opens the Picture page |
 | **V** | Open the Picture page (4.4.3) |
 
-![The Settings page: 12 rows, the help text of the selected row at the bottom](img/host-settings.png)
+![The Settings page: 14 rows, the help text of the selected row at the bottom](img/host-settings.png)
 
 *Figure 8-1. F8 Settings with the first row, `Boot behaviour`, selected. The help text of the row stands under the list. The row `Protect Flash from updates` exists only in a build with the flash lock.*
 
@@ -38,6 +38,8 @@ The host applies every change at once. The note shows the result in the place of
 | `Cores and ROMs` | `open` | none | 8.7 |
 | `Setup` | `open` | none | 8.11 |
 | `Bug report` | `write to SD/USB`, or the name of the last report file | none | 8.8 |
+| `Power cycle` | none; asks first | none | 8.12 |
+| `Power off` | none; asks first | none | 8.12 |
 
 8.1.6 The host stores the boot behaviour (8.2) in `Flash:/trx/boot.state` (8.9.6) and, as `direct=`, in `Flash:/boot.cfg` (8.9). It stores `Picture` (8.4), `Core program` (`[Start]`), `Protect Flash from updates` and `FTP service` in its own
 settings store, `Flash:/trx/host.cfg`, not in `boot.cfg`. `Analogue out` is the exception: it is the third field of the `video=` line of `boot.cfg` (`0` off, `1` RGB, `2` S-Video), and `A/V colour` the fourth (`1` NTSC, `2` PAL; Auto is not written).
@@ -194,8 +196,8 @@ there twice. It deletes the files that belong to no core.
 | `Belong to no core` | The files and folders in `cores` that no `.cor` or `.cfw` accounts for. A `.ue2` or `.cfw` in `cores` is a firmware file (the source of P, 9.5) and is never listed here or deleted; delete one over FTP. `goes` marks an entry that the delete removes. `kept` marks an entry that stays |
 | `There twice or more (the same bytes)` | Files with the same content and their places |
 
-8.7.4 A core owns the folder with the name of its `.cor` beside the `.cor` (`cores/<name>/`), and the `.cfg` and `.icon` files with that name. The host
-keeps files in a folder `saves` and the folders that hold them (`kept`, reason `saves are kept`). The old places of the ROMs are listed too:
+8.7.4 A core owns the folder with the name of its `.cor` beside the `.cor` (`cores/<name>/`), and the `.cfg` and `.icon` files with that name. A firmware
+file (`.cfw`, `.ue2`) owns the settings file of its name beside it (`<name>.<ext>.settings.bin`, for example `c64u-1.2.1.ue2.settings.bin`, 4.11.6). The host keeps files in a folder `saves` and the folders that hold them (`kept`, reason `saves are kept`). The old places of the ROMs are listed too:
 the folder `roms` beside the cores (`cores/roms/`) and the folders `/<medium>/roms/<core>/` (for example `/SD/roms/atari800/`). The host deletes a file in
 them only when a core folder holds a copy with the same bytes (12.2.3).
 
@@ -271,5 +273,17 @@ fields after them stay and are read at every start.
 
 ## 8.11 Setup
 
-8.11.1 Press **RETURN** on the row `Setup`. The setup wizard opens at page 1 (3.2.4 to 3.2.7). This start does not read or write `Wizard` in
-`host.cfg` (3.2.4).
+8.11.1 Press **RETURN** on the row `Setup`. A list opens: `Whole setup` runs all pages from page 1 (3.2.4 to 3.2.7); `Core folders` (the folders `roms/`, `saves/`, `configs/` of a core), `ROMs` (which ROM files each core is missing) and
+`Boot menu` (boot menu, auto core and boot behaviour) play that tour by itself (3.2.9) and end on the page it showed, without the Done page. The list is a panel over the menu, as the wizard's pages are (3.2.5). **UP**/**DOWN** choose, **RETURN** starts, **ESC** ends. This
+start does not read or write `Wizard` in `host.cfg` (3.2.4).
+
+## 8.12 Power cycle and power off
+
+8.12.1 Press **RETURN** on the row `Power cycle` or `Power off`. The note asks `Power cycle? RETURN = yes, ESC = no` or `Power off? RETURN = yes, ESC = no`; the bar at the foot reads `RETURN yes    ESC no` while the question stands.
+
+8.12.2 Press **RETURN** again: the ESP32 control module switches the board off and on (`Power cycle`) or off (`Power off`), as the power button does. The note reads
+`Power cycle requested` or `Power off requested`. When the module does not answer, the note reads `Power cycle failed: <reason>` or `Power off failed: <reason>` and the board stays on.
+
+8.12.3 **ESC**, or any other key, does nothing. The note reads `Not done. Nothing was changed.`. An F key or **V** also ends the question; nothing runs.
+
+8.12.4 Use `Power cycle` to unlock the flash after a large core with `Protect Flash from updates` (8.5): the lock stays until the power goes off.

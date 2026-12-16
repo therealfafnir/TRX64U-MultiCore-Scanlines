@@ -51,6 +51,9 @@ struct HcFlowEnv {
     int (*list)(void *ctx, const char *dir, HostDirEntry *out, int max, bool only_bundles);
     bool (*power_cycle)(void *ctx, const char **why);                    // the ESP32 control module restarts the board
     void *ctx;
+    // T299 D15: a MultiCore update was written and verified: the host's next start plays the update flow once (hostsetup.h hs_wizard_mark_update). False: the mark
+    // did not land (the console says so); null: nothing is marked (a bench)
+    bool (*updated)(void *ctx);
 };
 
 bool hc_is_zip_name(const char *name);                    // T197: ".zip" in any case (host_core_flow_zip.cc)

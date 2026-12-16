@@ -104,7 +104,7 @@ static void every_item_once(const CoreDesc *d0)
                 case EK_SETTING: seen_set++; break;
                 case EK_INFO: seen_info++; break;
                 case EK_BROWSER: seen_browser++; break;
-                case EK_RESET_HOST: case EK_RESTART_CORE: case EK_RETURN_HOST: case EK_BUG_REPORT: case EK_WIFI: case EK_KEYS_HELP: seen_fixed++; break;
+                case EK_RESET_HOST: case EK_RESTART_CORE: case EK_RETURN_HOST: case EK_BUG_REPORT: case EK_WIFI: case EK_KEYS_HELP: case EK_POWER_CYCLE: case EK_POWER_OFF: seen_fixed++; break;
                 case EK_SAVE_SET: case EK_LOAD_SET: seen_mset++; break;
                 case EK_HEADING: case EK_OPENS: case EK_NODE: break;
                 }
@@ -124,7 +124,7 @@ static void every_item_once(const CoreDesc *d0)
     }
     CHECK_EQ(seen_set + hidden, d->nsettings);
     CHECK(seen_browser >= 1);
-    CHECK_EQ(seen_fixed, 6);                           // Reset to host defaults, Restart core, Bug report, Keys and help (T228 D12), WiFi, Return to host menu
+    CHECK_EQ(seen_fixed, 8);                           // Reset to host defaults, Restart core, Bug report, Keys and help (T228 D12), WiFi, Return to host menu, Power cycle, Power off (T305)
     CHECK_EQ(seen_mset, mounts_have_slots(d) ? 2 : 0);   // T180 D5: the media tab of a core with media slots has the two config rows, no other tab does
     CHECK_EQ(seen_info, 3);                            // T212 D7: Build, ROMs, Libraries stand in F8 (Core, Network and Media are dropped)
 }
@@ -302,7 +302,7 @@ int main(int, char **argv)
             for (int i = 0; i < d->nsettings; i++) has_reopen |= !strcasecmp(d->settings[i].key, REOPEN_KEY);
             CHECK(!has_reopen || menu_opens);
             // S2: F8 is actions: no setting, no media
-            int act = 0, wifi = 0, bug = 0, ret = 0, rst = 0, keys = 0;
+            int act = 0, wifi = 0, bug = 0, ret = 0, rst = 0, keys = 0, pcy = 0, poff = 0;
             const MenuArea &a8 = t.a[f8];
             for (int i = 0; i < a8.ntabs; i++) {
                 for (int k = a8.tabs[i].first; k < a8.tabs[i].first + a8.tabs[i].count; k++) {
@@ -314,9 +314,12 @@ int main(int, char **argv)
                     bug += e.kind == EK_BUG_REPORT;
                     rst += e.kind == EK_RESET_HOST;
                     keys += e.kind == EK_KEYS_HELP;
+                    pcy += e.kind == EK_POWER_CYCLE;
+                    poff += e.kind == EK_POWER_OFF;
                 }
             }
             CHECK(act == 1 && ret == 1 && wifi == 1 && bug == 1 && rst == 1 && keys == 1);
+            CHECK(pcy == 1 && poff == 1);                                // T305 D1: Power cycle and Power off in every core's F8
             // T212 D7: Home has no information lines: the media slots of the core, then the configs when the core has slots
             const MenuTab &h = t.a[f1].tabs[0];
             int nmedia = 0, ninfo = 0, saves = 0;
@@ -527,6 +530,8 @@ int main(int, char **argv)
             case EK_BUG_REPORT: own = !strcmp(e.label, "Bug report"); break;
             case EK_WIFI: own = !strcmp(e.label, "WiFi"); break;
             case EK_KEYS_HELP: own = !strcmp(e.label, "Keys and help"); break;
+            case EK_POWER_CYCLE: own = !strcmp(e.label, "Power cycle"); break;      // T305 D1
+            case EK_POWER_OFF: own = !strcmp(e.label, "Power off"); break;
             case EK_SAVE_SET: own = !strcmp(e.label, "Save as config..."); break;
             case EK_LOAD_SET: own = !strcmp(e.label, "Load config..."); break;
             case EK_HEADING: own = !strcmp(e.label, "Machine") || !strcmp(e.label, "Storage") || !strcmp(e.label, "Actions") || !strcmp(e.label, "Network") ||
@@ -541,6 +546,7 @@ int main(int, char **argv)
                 if (!strcmp(forbidden[f], "Tape") && desc_has_capability(*p, "tape")) continue;   // a Spectrum or a CPC has a tape (T91, T92); the C64's datasette is not theirs
                 if (!strcmp(forbidden[f], "Drive A") && desc_has_capability(*p, "drive_a")) continue;   // the cores with the capability carry the cbm1541 library's drive A (T104.1 D15)
                 if (!strcmp(forbidden[f], "LED") && !strcmp(e.label, "LED Load Indicator")) continue;   // T159: the case LED 1 load indicator, the one LED item a core may carry
+                if (!strcmp(forbidden[f], "Power") && (e.kind == EK_POWER_CYCLE || e.kind == EK_POWER_OFF)) continue;   // T305 D1: the two power rows of F8 System, every core's
                 if (strstr(e.label, forbidden[f])) { printf("forbidden word %s in %s\n", forbidden[f], e.label); CHECK(false); }
             }
         }
@@ -549,6 +555,14 @@ int main(int, char **argv)
         for (int f = 0; forbidden[f]; f++) {
             if (!strcmp(forbidden[f], "Tape") && desc_has_capability(*p, "tape")) continue;
             if (!strcmp(forbidden[f], "Drive A") && desc_has_capability(*p, "drive_a")) continue;
+            if (!strcmp(forbidden[f], "Power")) {   // T305 D1: the two fixed power rows of F8 System are the one place the word may stand
+                std::string dump = buf;
+                for (const char *pw : { "fixed Power cycle\n", "fixed Power off\n" }) {
+                    for (size_t k; (k = dump.find(pw)) != std::string::npos;) dump.erase(k, strlen(pw));
+                }
+                if (dump.find("Power") != std::string::npos) { printf("forbidden word Power in the dump of %s\n", (*p)->cor_name); CHECK(false); }
+                continue;
+            }
             if (!strcmp(forbidden[f], "LED")) {   // T159: the LED Load Indicator line is the one place the word may stand
                 std::string dump = buf;
                 for (size_t k; (k = dump.find("LED Load Indicator")) != std::string::npos;) dump.erase(k, 18);

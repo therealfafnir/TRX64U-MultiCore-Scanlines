@@ -125,6 +125,10 @@ bool cm_scan(CmFs &list, FoFs &fs, CmReport *rep);
 // hashing. `missing` holds the missing rows, a line each: "<role>\t<count of accepted names>\t<name>|<name>|...". Every row's role and first name are there
 // (as many rows as CM_MISS holds); the other names follow, row by row, while they fit. cm_miss_text makes the text a person reads of it.
 #define CM_MISS 240
+#define CM_MISS_ROWS 24                         // the rows cm_miss_text reads
+// The room that holds cm_miss_text(.., -1) whole: a row's text is its input less 1 character plus at most 18 (" (or another name)") and the "; " the row brings,
+// so CM_MISS plus 20 for each of the CM_MISS_ROWS rows is the bound.
+#define CM_MISS_TEXT (CM_MISS + CM_MISS_ROWS * 20)
 struct CmRomCore {
     char medium[12];
     char file[56];
@@ -142,6 +146,7 @@ struct CmRomList {
 bool cm_rom_list(CmFs &list, CmRomList *out, bool again = false);
 // The text of CmRomCore::missing: "BASIC: basic-4.bin (+2 more names); Editor: edit-4.bin, edit4 or e.bin". Every role with its first name always; then, in order,
 // a row shows all its names, and after that a row that shows one says how many more it takes, while the text stays within `budget` characters (0: no limit).
+// A negative `budget` (the ROM tour): the first name of every row only, " (or another name)" after a row that takes more, never cut while `cap` is at least CM_MISS_TEXT + 1.
 // Its length; out is cut at cap.
 int cm_miss_text(const char *missing, char *out, int cap, int budget);
 

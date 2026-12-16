@@ -7,6 +7,7 @@
 #include "tone.h"
 #include "baseset.h"
 #include "hotkeys.h"
+#include "power.h"
 #include "home.h"
 #include "engines.h"
 #include "mediamounts.h"
@@ -68,6 +69,7 @@ void ops_register_base(OpRegistry &r)
     tone_register(r);
     baseset_register(r);
     hk_register(r);
+    power_register(r);                                             // T305: Power cycle and Power off of F8 System, every core has them
     home_register(r);
     settings_register(r);
     wb_register_ops(r);

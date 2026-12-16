@@ -35,6 +35,7 @@ enum HcCtx {
     HCX_CFG,               // T198: the config overlay over F1 or F3
     HCX_FIND,              // T192.4: the search overlay is open: it owns every key (no global keys, like HCX_PICTURE)
     HCX_WIZARD,            // T294: the setup wizard is open: it owns every key (no global keys); the picture question still comes first
+    HCX_SET_ASK,           // T305 D2: F8, the question of Power cycle / Power off: RETURN says yes, every other key no
     HCX_N,
     HCX_GLOBAL = HCX_N,    // the keys of every context (the F keys, V); consulted first (not in HCX_PICTURE and HCX_FIND)
     HCX_LIST               // T296: the default keys of every list context (hc_ctx_is_list): consulted after the context's own entries, so a view's own row wins (F5: + and - move an entry)
@@ -63,7 +64,8 @@ enum HcCtx {
     X(WEB_START, "web.start") X(WEB_DEFAULT, "web.default") X(WEB_VIDEO, "web.video") \
     X(FIND_OPEN, "find.open") X(FIND_KEY, "find.key") \
     X(COLORS_REPORT, "colors.report") X(COLORS_SINGLE, "colors.single") X(COLORS_MULTI, "colors.multi") X(COLORS_PATTERN, "colors.pattern") X(COLORS_CLOSE, "colors.close") \
-    X(WIZ_NEXT, "wizard.next") X(WIZ_BACK, "wizard.back")
+    X(WIZ_NEXT, "wizard.next") X(WIZ_BACK, "wizard.back") \
+    X(SET_POWER_YES, "set.power_yes") X(SET_POWER_NO, "set.power_no")
 
 enum HcAct {
 #define HC_X(e, n) HCA_##e,
@@ -107,12 +109,14 @@ enum HcFoot {
     HCF_MENU = 0, HCF_BROWSE,                  // HCF_BROWSE: a boot-menu file (the longest of the browser's)
     HCF_BR_MEDIA, HCF_BR_PLAIN, HCF_BR_FILE, HCF_BR_DIR, HCF_BR_PICK_COPY, HCF_BR_PICK_MOVE, HCF_BR_ASK, HCF_BR_BACKUP, HCF_BR_TXU, HCF_BR_INSPECT, HCF_BR_CFW,
     HCF_EDIT, HCF_NET, HCF_SET, HCF_CM_LIST, HCF_CM_ASK1, HCF_CM_ASK2, HCF_WM, HCF_CM_EMPTY, HCF_PM, HCF_CFG, HCF_BR_ZIP,
-    HCF_MENU_PLAIN, HCF_BROWSE_PLAIN, HCF_CFG_PLAIN, HCF_EDIT_PLAIN, HCF_BR_TXP, HCF_CFG_PATCH, HCF_BR_ASK_REG, HCF_BR_PATCH,          // T198 D9: the same without "configs", for a selected row that has none
+    HCF_MENU_PLAIN, HCF_BROWSE_PLAIN, HCF_CFG_PLAIN, HCF_EDIT_PLAIN, HCF_BR_TXP, HCF_CFG_PATCH, HCF_BR_ASK_REG, HCF_BR_PATCH, HCF_SET_ASK,          // T198 D9: the same without "configs", for a selected row that has none
     HCF_N
 };
 const char *hc_foot(int foot);                 // generated once, kept
 // T296: `base` and the page keys of the context's list ("+/- page", or "PGDN/PGUP page" where the view takes + and - for itself), for a list longer than its window; `buf` holds it.
 const char *hc_foot_page(char *buf, int cap, const char *base, int ctx);
+// T299 S19: the segment of the bar of context `ctx` that names `act` ("A auto", "UP/DOWN select"); false when no footer of that context names it.
+bool hc_seg_text(int ctx, int act, char *out, int cap);
 // The footer of a view of the navigation (V_MENU .. V_SET as 0..4).
 const char *hc_foot_of_view(int view);
 // "F1" .. "F8": the navigation key of a view, from the key map.
@@ -134,6 +138,10 @@ struct HcPlatform {
     bool (*state_save)(const char *text, int n);         // written only when its text differs from the last one read or written
     void (*record)(const char *line);                    // T297 M2: a line for the start log on the SD card (startlog.txt), without the "[host] " prefix; null: none
     void (*record_flush)(void);                          // T297 M2: writes the start log now (before the power cycle wipes the RAM copy); null: none
+    // T304 D1-D4: the settings seesaw of the stock firmwares (cfgseesaw.h cs_board_switch), called once per start after the last point to stop and before anything is
+    // handed over: gideon = the core is a stock firmware (a start that writes the store: a large .cor of origin foreign or backup, a .cfw/.ue2), defaults = D3; say/ctx:
+    // the start's progress, for the one line the panel shows while the store is saved or written. false: *why, nothing is started. null: none
+    bool (*seesaw)(const char *cor_path, bool gideon, bool defaults, int (*say)(int step, int pct, const char *msg, void *ctx), void *ctx, const char **why);
 };
 void hc_init(const HcPlatform *p);
 StartFs *hc_fs(void);                                  // the file system the entries are checked on (null: none given)
@@ -155,6 +163,7 @@ int hc_entry_default(int i);
 int hc_entry_defcfg(int i, const char *name);           // T198 D8: the entry's default config ("" = none); HCR_REFUSED for a name config_name_ok refuses
 void hc_last_follow(const char *from, const char *to);  // T290 D8: the config recorded for the core started last follows a rename (to = the new name) or a delete (""); written only when it was `from`
 void hc_start_safe_set(bool on);                            // T224 D2: the next hc_start_sequence hands over "safe graphics mode" (one-shot)
+void hc_start_defaults_set(bool on);                        // T304 D3: the next hc_start_sequence starts a stock firmware with its config store erased (one-shot)
 const char *hc_start_config(void);                      // T271: the config the next hc_start_sequence will hand over ("@<file>" = a patch)
 void hc_start_config_set(const char *name);             // T198: the config the next hc_start_sequence hands over (one-shot, "" = plain)
 int hc_entry_remove(int i);

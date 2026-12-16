@@ -24,10 +24,12 @@
 #include "wifinet.h"
 #include "volume.h"
 #include "hotkeys.h"
+#include "power.h"
 #include "mediamounts.h"
 #include "home.h"
 #include "freeze.h"
 #include "menuctl.h"
+#include "coretour.h"
 #include "romfind.h"
 #include "ops_glue.h"
 #include "exec.h"
@@ -106,12 +108,18 @@ public:
     void tick() { ui_poll(); }
     bool leave_asked()
     {
-        bool leave = false;
+        bool leave = false, cancel = false;
+        keys(&leave, &cancel);
+        return leave;
+    }
+    void keys(bool *leave, bool *cancel)          // T312: one pass over the keys for both questions
+    {
+        *leave = *cancel = false;
         int k;
         while ((k = getch_nowait()) > 0) {
-            leave |= boot_leave_key(k);
+            *leave |= boot_leave_key(k);
+            *cancel |= boot_cancel_key(k);
         }
-        return leave;
     }
     bool return_to_host(char *msg, int n)
     {
@@ -592,6 +600,7 @@ void coreapp_run(const CoreDesc *desc, const Handover *h, const BoardProfile *bo
     static BoardMenuHost board_host;
     memset(&ctx, 0, sizeof(ctx));
     baseset_attach(&ctx, &board_set_port);        // the USB driver reads the mouse settings through it, the settings' operations act through the port
+    power_attach(hw_esp32_rpc);                   // T305: Power cycle and Power off ask the ESP32 control module (power.h)
     // The picture and the REST gate came first (coreapp_open_early): the core app task opens them before the description waits for the bundle's medium.
     coreapp_open_early(h);                        // a no-op after the core app task; a caller that did not open them gets them here
     ui_set_desc(desc);
@@ -682,6 +691,7 @@ void coreapp_run(const CoreDesc *desc, const Handover *h, const BoardProfile *bo
     usb_hid_set_keyboard_sink(rawkeys_usb_report);       // T141: a core with a rawkeys record gets the USB keyboard as its own key events
     matrix_kb = new Keyboard_C64(&matrix_host, &U64II_KEYB_ROW, &U64II_KEYB_COL, &U64II_KEYB_JOY);
 
+    const bool first_start = coretour_first_start(&ctx);   // T299 D12: no settings file before this start: the core's own tour plays by itself
     cs_step(0, "Reading the settings");           // step 3: the views are built when the menu opens, none at the first open
     ctx.settings = new Settings(ctx.desc->settings, ctx.desc->nsettings, desc->store, ctx.fs, ctx_settings_path(&ctx), &host_layer);
     bool restore_down = false;                           // T228 R21 (FW components/config.cc:233): RESTORE held at the start = safe mode for the configuration: the defaults, the stored file is not read
@@ -819,6 +829,7 @@ void coreapp_run(const CoreDesc *desc, const Handover *h, const BoardProfile *bo
             }
         }
         menu->rebuild();
+        menu->tour_first_start(first_start);          // T299 D12: after the rebuild, which looked for the core's tour (coretour.h)
     }
 
     hk_apply(&ctx);                               // T181: the map into the host's mask registers (and the USB filter) before the core runs
@@ -1108,8 +1119,8 @@ void coreapp_run(const CoreDesc *desc, const Handover *h, const BoardProfile *bo
         ui_hide();
         video->show();
         printf("[core] %s released\n", desc->cor_name);
-        if (desc->menu_first) {
-            uiapp_local_open();                   // T175: a core with no machine and no picture; the menu is its screen
+        if (desc->menu_first || menu->tour_due()) {
+            uiapp_local_open();                   // T175: a core with no machine and no picture; the menu is its screen. T299 D12: the first start's tour
         }
     } else {
         ui_splash_close();
@@ -1227,7 +1238,7 @@ void coreapp_run(const CoreDesc *desc, const Handover *h, const BoardProfile *bo
             }
             if (hf) {
                 hotkey_act(hf);
-                if (ctx.want_screen[0] && ctx.started) {  // T228 R1: a hotkey of the core asked for a screen of the menu (Timewarp, Monitor): it opens there
+                if ((ctx.want_screen[0] || ctx.want_ask) && ctx.started) {  // T228 R1: a hotkey of the core asked for a screen of the menu (Timewarp, Monitor): it opens there; T305: a power hotkey's question
                     uiapp_local_open();
                     continue;
                 }

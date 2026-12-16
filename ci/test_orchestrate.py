@@ -13,6 +13,7 @@ ORCH = os.path.join(HERE, "orchestrate.py")
 sys.path.insert(0, HERE)
 import orchestrate as O  # noqa: E402
 fails = []
+os.environ.pop("GH_TOKEN", None)     # T300 D6: the dispatcher asks GitHub for a green run of the tree only with a token; these tests never do (ci/test_dispatch_green.py)
 
 
 def run(*a, **kw):
@@ -31,7 +32,7 @@ def dispatch(plan_path, *a, base_cor=None):
         env["CI_BASE_COR"] = base_cor
     r = subprocess.run([sys.executable, os.path.join(HERE, "dispatch.py"), plan_path, "--tier", "0", *a], capture_output=True, text=True, cwd=ROOT, env=env)
     kv = kv_of(r.stdout)
-    return r.returncode, {k: v if v in ("true", "false") or k in ("sims_tier", "host_emu_core") else json.loads(v) for k, v in kv.items()}, r.stdout + r.stderr
+    return r.returncode, {k: v if v in ("true", "false") or k in ("sims_tier", "host_emu_core", "tree", "tested_by") else json.loads(v) for k, v in kv.items()}, r.stdout + r.stderr
 
 
 def want(name, ok, detail=""):

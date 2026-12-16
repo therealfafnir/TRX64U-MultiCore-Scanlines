@@ -12,7 +12,7 @@ namespace {
 CmFs *g_cm;
 FoFs *g_fo;
 HcCfgOv g_ov;
-CmEntry g_ents[64];
+CmEntry g_ents[CONFIG_DIR_ENTRIES];                // T307 D5: a listing of configs/ holds CONFIGS_MAX configs and what lies beside them, as the core app's
 
 struct Cached {
     char path[200];
@@ -67,7 +67,39 @@ void setmsg(const char *m, int tone)
     g_ov.msgtone = tone;
 }
 
-int rows_total(void) { return g_ov.l.n + g_ov.np + (g_ov.fw ? 1 : 2); }          // No config, configs, patches, the safe row (not for a foreign firmware)
+// T304 (coordinator, R6): the first row of a firmware file (.cfw, .ue2): it has no configs; the row starts it with the settings the seesaw keeps for it
+#define FW_ROW0 "Start with its settings"
+#define FW_ROW0_NOTE "The settings it had when it last ran (the first time: those in the flash)."   // the note line holds about 80 characters
+
+int rows_total(void) { return g_ov.l.n + g_ov.np + (g_ov.fw ? 1 : 2) + (g_ov.gideon ? 1 : 0); }   // No config, configs, patches, the safe row (not for a foreign firmware), the defaults row (T304)
+int safe_row(void) { return g_ov.fw ? -1 : g_ov.l.n + g_ov.np + 1; }                                 // T224 D1: after the patches (a firmware file has none)
+int defaults_row(void) { return g_ov.gideon ? g_ov.l.n + g_ov.np + (g_ov.fw ? 1 : 2) : -1; }          // T304 D3: the last row of a stock firmware
+
+// T304 D3: a stock firmware as a large .cor: its manifest says origin foreign or backup (with a .cfw/.ue2, D4: the files the legacy start treats as a stock firmware, cfw_vendor)
+bool stock_cor(const char *path)
+{
+    StartFs *fs = hc_fs();
+    CorSource *s = fs && !cfw_is_name(path) ? fs->open(path) : 0;
+    if (!s) {
+        return false;
+    }
+    static CorInfo ci;
+    const bool r = cor_probe(*s, ci) == COR_ERR_LARGE && (ci.origin == COR_ORIGIN_FOREIGN || ci.origin == COR_ORIGIN_BACKUP);
+    delete s;
+    return r;
+}
+
+// The line under the overlay for the start rows: the safe row, the defaults row, and the first row of a firmware file (T304, R6)
+void row_note(void)
+{
+    if (g_ov.open && g_ov.fw && g_ov.cur == 0) {
+        setmsg(FW_ROW0_NOTE, HCT_MUTED);
+    } else if (hc_cfgov_on_safe()) {
+        setmsg("This start only: Auto picture, Integer scale, no smoothing.", HCT_MUTED);
+    } else if (hc_cfgov_on_defaults()) {
+        setmsg("The firmware starts with its own defaults; they become its settings.", HCT_MUTED);
+    }
+}
 
 void window(void)
 {
@@ -220,6 +252,7 @@ bool hc_cfgov_open(const char *cor_path, const char *title, int entry, bool brow
     o.open = true;
     o.entry = entry;
     o.fw = cfw_is_name(cor_path);
+    o.gideon = o.fw || stock_cor(cor_path);                 // T304 D3, D4: every start that writes the config store has the defaults row
     {
         HcPatchRow pr[HC_TXP_ROWS];                          // T271 D12: the registered patches this entry's bitstream fits
         int np = hc_entry_patches(entry_of(cor_path, entry), pr, HC_TXP_ROWS);
@@ -247,6 +280,7 @@ bool hc_cfgov_open(const char *cor_path, const char *title, int entry, bool brow
     }
     o.cur = d >= 0 ? d + 1 : 0;                         // D14: the cursor opens on the default config (or patch), else on "No config"
     g_ov = o;
+    row_note();                                         // T304 (R6): a firmware file opens on its first row, which has a note
     window();
     return true;
 }
@@ -271,9 +305,7 @@ void hc_cfgov_move(int dir)
     if (c >= 0 && c <= rows_total() - 1) {
         g_ov.cur = c;
     }
-    if (hc_cfgov_on_safe()) {
-        setmsg("This start only: Auto picture, Integer scale, no smoothing.", HCT_MUTED);
-    }
+    row_note();
     window();
 }
 
@@ -285,9 +317,7 @@ void hc_cfgov_page(int dir)
     hc_cfgov_disarm();
     g_ov.msg[0] = 0;
     listwin_page(&g_ov.cur, &g_ov.top, rows_total(), HC_CFGOV_ROWS, dir);
-    if (hc_cfgov_on_safe()) {
-        setmsg("This start only: Auto picture, Integer scale, no smoothing.", HCT_MUTED);
-    }
+    row_note();
     window();
 }
 
@@ -304,7 +334,8 @@ const char *hc_cfgov_cur_name(void)
     }
     return g_ov.cur > 0 && g_ov.cur <= g_ov.l.n ? g_ov.l.name[g_ov.cur - 1] : "";
 }
-bool hc_cfgov_on_safe(void) { return g_ov.open && !g_ov.fw && g_ov.cur == g_ov.l.n + g_ov.np + 1; }
+bool hc_cfgov_on_safe(void) { return g_ov.open && g_ov.cur == safe_row(); }
+bool hc_cfgov_on_defaults(void) { return g_ov.open && g_ov.cur == defaults_row(); }
 
 bool hc_cfgov_default(void)
 {
@@ -345,8 +376,9 @@ int hc_cfgov_delete(void)
         setmsg("A patch goes by deleting its file in the File Browser (F3).", HCT_MUTED);
         return 0;
     }
-    if (g_ov.cur == 0 || hc_cfgov_on_safe()) {
-        setmsg(g_ov.cur == 0 ? "\"No config\" is not a config." : "\"Boot safe graphics mode\" is not a config.", HCT_MUTED);
+    if (g_ov.cur == 0 || hc_cfgov_on_safe() || hc_cfgov_on_defaults()) {
+        setmsg(g_ov.cur == 0 ? (g_ov.fw ? "\"" FW_ROW0 "\" is not a config." : "\"No config\" is not a config.")
+                             : hc_cfgov_on_safe() ? "\"Boot safe graphics mode\" is not a config." : "\"Start with default settings\" is not a config.", HCT_MUTED);
         return 0;
     }
     if (!g_ov.ask) {
@@ -388,7 +420,7 @@ int hc_cfgov_delete(void)
 bool hc_cfgov_rename(const char *to)
 {
     hc_cfgov_disarm();
-    if (g_ov.cur == 0 || hc_cfgov_on_safe() || hc_cfgov_on_patch()) {
+    if (g_ov.cur == 0 || hc_cfgov_on_safe() || hc_cfgov_on_defaults() || hc_cfgov_on_patch()) {
         return false;
     }
     int k = g_ov.cur - 1;
@@ -531,7 +563,7 @@ void hc_cfgov_pick(HcWifiPick *p)
         }
         snprintf(p->sub, sizeof(p->sub), "%s%s%d %s", who, cn, g_ov.np, g_ov.np == 1 ? "patch" : "patches");
     } else if (g_ov.l.n == 0) {
-        snprintf(p->sub, sizeof(p->sub), "%sNo configs yet", who);
+        snprintf(p->sub, sizeof(p->sub), g_ov.fw ? "%sFirmware file" : "%sNo configs yet", who);   // T304 (R6): a firmware file has no configs, ever; the subtitle names what it is, not a lack
     } else {
         snprintf(p->sub, sizeof(p->sub), g_ov.l.n == 1 ? "%s%d config" : "%s%d configs", who, g_ov.l.n);
     }
@@ -540,8 +572,10 @@ void hc_cfgov_pick(HcWifiPick *p)
     for (int r = g_ov.top; r < total && n < HC_CFGOV_ROWS; r++, n++) {
         HcWifiItem &it = p->item[n];
         if (r == 0) {
-            snprintf(it.a, sizeof(it.a), "No config");
-        } else if (r > g_ov.l.n + g_ov.np) {
+            snprintf(it.a, sizeof(it.a), "%s", g_ov.fw ? FW_ROW0 : "No config");    // T304 (R6): a firmware file starts with the settings it had when it last ran
+        } else if (r == defaults_row()) {
+            snprintf(it.a, sizeof(it.a), "Start with default settings");          // T304 D3 (a stock firmware only)
+        } else if (r == safe_row()) {
             snprintf(it.a, sizeof(it.a), "Boot safe graphics mode");
         } else if (r > g_ov.l.n) {                                                  // T271 D12, D14: a patch row, by its manifest's name and version
             const int k = r - 1 - g_ov.l.n;

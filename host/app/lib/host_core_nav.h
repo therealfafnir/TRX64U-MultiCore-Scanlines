@@ -38,6 +38,7 @@ struct HcNav {
     int wm_mode;                        // 1: the WiFi page is up over the settings rows
     int pm_mode;                        // 1: the Picture page (T187 D5, the modes the screen names) is up over the settings rows
     int cm_mode;                        // HcCmMode
+    int pw_ask;                         // T305 D2: the question of F8 > Power cycle (1) / Power off (2) is up; 0 none
     int cm_top;                         // the first visible line of the Cores and ROMs page
     char cpat;                          // the colour test: r g b k v h, 0 = swatches
     char note[HC_NOTE_MAX];             // the line of feedback at the bottom of the main area

@@ -98,7 +98,14 @@ int main(int argc, char **argv)
         std::stringstream hs;
         hs << hf.rdbuf();
         std::string hc = hs.str();
-        CHECK(hc.find("cfw_vendor(plan.info)") == std::string::npos);                                    // ... nor in the start sequence
+        // ... nor in the start sequence's way to the one-shot record and the power cycle: every large core takes it. T304's settings seesaw names the stock firmwares just
+        // before it (they write the config store, D4); that call is no gate, the start goes the same way after it
+        size_t ap = at(hc, "if (!plan.app_sd) {"), fo = at(hc, "legacy_fast_oneshot(plan", ap), ae = at(hc, "} else if (g_plat.record_flush)", fo);
+        CHECK(ap != std::string::npos && fo != std::string::npos && ae != std::string::npos);
+        CHECK(hc.substr(ap, ae - ap).find("cfw_vendor") == std::string::npos);
+        size_t sv = at(hc, "g_plat.seesaw(e.path, cfw_vendor(plan.info), ");
+        size_t v1 = at(hc, "cfw_vendor(plan.info)");
+        CHECK(sv != std::string::npos && sv < ap && v1 == sv + strlen("g_plat.seesaw(e.path, ") && at(hc, "cfw_vendor(plan.info)", v1 + 1) == std::string::npos);
     }
     printf("%d checks, %d failed\n", checks, fails);
     return fails != 0;

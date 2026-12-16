@@ -27,6 +27,9 @@
 #include "menu_pictos.h"
 #include "host_core_ui.h"
 #include "host_core_wiz.h"
+#include "tour.h"
+#include "coach.h"
+#include "wizpanel.h"
 #include "hostsetup.h"
 #include "host_core_model.h"
 #include "bootcfg.h"
@@ -67,6 +70,9 @@
 #include "src/core/lv_refr_private.h"
 #include "lvgl.h"
 #include "trxview.h"
+#include "trxbrowse.h"
+#include "trxlogorow.h"
+#include "trxpick.h"
 #include "trxcanvas.h"
 #include "videomode.h"
 #include "hostvideo.h"
@@ -171,7 +177,7 @@ enum View { V_MENU = HCV_MENU, V_BROWSE = HCV_BROWSE, V_EDIT = HCV_EDIT, V_NET =
 #define ICON_W 32
 #define ICON_TILE_W 48          // the text tile shown while a row has no picture
 #define ICON_PX 1024            // the bundle's icon: 32 x 32 RGB565, little endian
-#define BOOT_WAIT_MS 30000                // how long a missing core's medium is waited for at power-on (issue #14)
+#define BOOT_WAIT_MS DB_MEDIUM_WAIT_MS    // how long a missing core's medium is waited for at power-on (issue #14)
 
 // boot.cfg and the settings in it are the core's (host_core.h): the screen reads them here, read only, and changes them through hc_* only.
 #define cfg (hc_cfg())
@@ -200,7 +206,6 @@ static bool have_ui;
 static bool snap_shown;       // T146: the saved menu picture is on the layer (no splash; LVGL's one buffer is the second)
 
 // browser
-static int rk_mode = -1;         // which labels the right panel's key column shows: 0 the manifest's, 1 the medium's
 static bool fmt_active;          // T111: a format page is open or a format runs: no start from anywhere
 // T139: copy and move pick their target folder with the browser itself
 enum BrMode { BM_NORMAL = HCB_NORMAL, BM_PICK = HCB_PICK, BM_INSPECT = HCB_INSPECT };      // BM_INSPECT (T152 D8): the browser picks a .cfw/.ue2 to look into
@@ -275,37 +280,6 @@ struct FlowScope {
 
 // ---- small widget helpers ------------------------------------------------------------------------------------
 static lv_obj_t *scr;
-
-static lv_obj_t *box(lv_obj_t *par, int x, int y, int w, int h, uint32_t bg, int border = 0, uint32_t bcol = 0)
-{
-    return trx_box(par, x, y, w, h, bg, border, bcol);
-}
-
-static lv_obj_t *txt(lv_obj_t *par, int x, int y, const char *s, const lv_font_t *f, uint32_t col, int w = 0)
-{
-    return trx_txt(par, x, y, s, f, col, w);
-}
-
-// A label of one line: its height is the font's line height, so LV_LABEL_LONG_MODE_DOTS (trx_txt, whenever a width is
-// given) cuts the text with "..." instead of wrapping into the row below (a label of automatic height wraps).
-static lv_obj_t *line1(lv_obj_t *l)
-{
-    lv_obj_set_height(l, lv_font_get_line_height(lv_obj_get_style_text_font(l, LV_PART_MAIN)));
-    return l;
-}
-
-// T101 areas: a one-line label that changes while the view stays (a name, a path, a note) is as wide as its
-// text, at most `maxw`: LVGL redraws the label's whole box when its text changes, and a box of the column's width costs
-// 2.2 ms per 1,000 px on the board whatever the text. The widest width is kept in the label's user data; set_txt() uses it.
-static lv_obj_t *fit1(lv_obj_t *l, int maxw)
-{
-    line1(l);
-    lv_obj_set_width(l, maxw);
-    lv_obj_set_user_data(l, (void *)(intptr_t)maxw);
-    return l;
-}
-
-// returns the chip's width (lv_obj_get_width() is the last laid-out size, not the one just set)
 
 // ---- what the media look like ----------------------------------------------------------------------------------
 // What the header chips and the network page show. Read once a second in the main loop (a directory listing of
@@ -890,8 +864,14 @@ static bool core_start_file(const char *cor_path, const char *text, int n)      
 }
 static void core_record(const char *line) { startrec_event("%s", line); }
 static void core_record_flush(void);
+#ifdef HOSTUI_RENDER_TEST
+#define CORE_SEESAW 0                                                 // the render bench and the menu simulator have no flash store to swap
+#else
+#include "cfgseesaw.h"
+#define CORE_SEESAW cs_board_switch                                   // T304 D1-D4: the settings seesaw of the stock firmwares
+#endif
 static const HcPlatform core_plat = { core_cfg_load, core_cfg_save, core_cfg_changed, &board_fs, core_log, core_now, core_start_file, core_state_load, core_state_save,
-                                      core_record, core_record_flush };
+                                      core_record, core_record_flush, CORE_SEESAW };
 
 // ... and of the navigation: the folder listing, and what the screen drops when the list is read anew.
 static int nav_list(const char *path, HostDirEntry *out, int max, int *total) { return hostfs_list_n(path, out, max, false, total); }
@@ -917,7 +897,6 @@ static int in_menu(const char *path) { return hc_in_menu(path); }
 // only the labels, colours and flags whose value changed. No lv_obj_clean + recreate on the hot path: the host CPU
 // has no data cache (a load from DDR2 is ~0.4 us), so object creation and layout cost hundreds of ms
 // (T24-ui-project-review.md 2.3). No animations, no opacity, no shadows: solid colours only.
-#define CHIPS_W (COMPACT ? SW - 130 : 770)      // the header's chip holder, right aligned
 #define CX0 (COMPACT ? 12 : 20)                 // content-relative geometry
 #define CW  (SW - NAV_W - 2 * CX0)
 #define CH  (SH - TOP_H - FOOT_H)
@@ -935,190 +914,43 @@ static lv_obj_t *sub1(lv_obj_t *p, const char *text, const char *compact_text = 
     if (COMPACT && compact_text) {                             // a shorter sentence that fits the narrow column whole, not one ending in dots
         text = compact_text;
     }
-    lv_obj_t *l = txt(p, CX0, COMPACT ? 38 : 46, text, F_SMALL, C_MUTED, COMPACT ? CW : 0);
-    return COMPACT ? line1(l) : l;
+    return trx_page_sub(p, CX0, COMPACT ? 38 : 46, CW, text, COMPACT);
 }
 
 
-struct Row {
-    lv_obj_t *box, *a, *b, *ic, *icl, *img, *defb, *defl, *stb, *stl, *cfb, *cfl, *vl, *tb, *tl;   // vl: the editor row's version (the menu row's is b)
-    int w;                                      // the row's width (T198: the text lines' room depends on the badge)
-    lv_obj_t *mk[4];                            // the selection mark: top, bottom, left bar, right (T101 areas)
-    lv_draw_buf_t dsc;                          // the icon image's source (T101 D5)
-    const uint16_t *ip;
-    int gen;
-    int pcs;                                    // the boot menu row's pictogram group (HCP_*) as drawn
-};
+typedef TrxLogoRow Row;                    // the boot menu's and the editor's entry row: the SDK's logo row (app/view/trxlogorow.h)
 
 static lv_obj_t *vwin[6];                       // one container per view, VIEW order
-static lv_obj_t *chips_box, *nav_box[NAV_N], *nav_acc[NAV_N], *foot_label;
+static lv_obj_t *chips_box, *foot_label;       // the frame's parts (app/view trx_shell, host variant): kept for the life of the frame
 static char chips_sig[64];
-static int nav_shown = -1;                      // the navigation entry that is drawn as the current one
 static Row mrow[MROWS_MAX], erow[MROWS_MAX];
 static lv_obj_t *m_hint, *m_sub, *m_pos, *m_note, *m_note2;
 static lv_obj_t *e_def, *e_menu, *e_note, *e_pos;
-static int b_lw;
-static lv_obj_t *b_left, *b_path, *b_pos, *b_empty, *b_note, *b_right, *b_sub;
-static lv_obj_t *b_hl[4];                       // the selection mark of the list (4 strips, see marks_build)
-static lv_obj_t *b_mark[BROWS_MAX], *b_name[BROWS_MAX], *b_size[BROWS_MAX];
-static lv_obj_t *r_title, *r_key[7], *r_val[7], *r_msg, *r_err;
+static TrxBrowse bw;                            // the file browser's list and panel (trxbrowse.h draws them)
+static lv_obj_t *b_note, *b_sub;
 static lv_obj_t *n_eth, *n_ftp, *n_media, *n_rest;
-static lv_obj_t *c_pat;                         // colour screen: solid / stripe layer
 
-static void set_txt(lv_obj_t *l, const char *s)
-{
-    if (!l) {
-        return;                                 // an area that is not built yet (T229): its view draws everything when it is built and shown
-    }
-    if (strcmp(lv_label_get_text(l), s)) {
-        int maxw = (int)(intptr_t)lv_obj_get_user_data(l);
-        if (maxw > 0) {
-            lv_point_t sz;
-            lv_text_get_size(&sz, s, lv_obj_get_style_text_font(l, LV_PART_MAIN), 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
-            int w = sz.x + 4 < maxw ? sz.x + 4 : maxw;
-            if (w < 1) {
-                w = 1;
-            }
-            if (lv_obj_get_style_width(l, LV_PART_MAIN) != w) {
-                lv_obj_set_width(l, w);
-            }
-        }
-        lv_label_set_text(l, s);
-    }
-}
 
-// T209: a text that is wider than the label is cut in the middle ("Long na...me.cor"): the head and the end both stay readable. The label's room is
-// its fit1 width; the cut text goes through set_txt.
-static void set_txt_mid(lv_obj_t *l, const char *s)
-{
-    static char buf[256];
-    const lv_font_t *f = lv_obj_get_style_text_font(l, LV_PART_MAIN);
-    const int room = (int)(intptr_t)lv_obj_get_user_data(l) - 4;
-    lv_point_t sz;
-    lv_text_get_size(&sz, s, f, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
-    if (room <= 0 || sz.x <= room || strlen(s) >= sizeof(buf) - 4) {
-        set_txt(l, s);
-        return;
-    }
-    const int n = (int)strlen(s);
-    int head = n / 2, tail = n - head;                 // start from the whole text and take one character off the longer side per step
-    for (;;) {
-        int h = head, t = tail;
-        while (h > 0 && ((unsigned char)s[h] & 0xC0) == 0x80) {
-            h--;                                       // never cut inside a UTF-8 sequence
-        }
-        while (t < n && ((unsigned char)s[n - t] & 0xC0) == 0x80) {
-            t--;
-        }
-        memcpy(buf, s, (size_t)h);
-        memcpy(buf + h, "...", 3);
-        memcpy(buf + h + 3, s + n - t, (size_t)t);
-        buf[h + 3 + t] = 0;
-        lv_text_get_size(&sz, buf, f, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
-        if (sz.x <= room || h + t <= 2) {
-            break;
-        }
-        if (head >= tail) {
-            head--;
-        } else {
-            tail--;
-        }
-    }
-    set_txt(l, buf);
-}
+// T209: the key legend. The compact foot has two lines; a line breaks between two keys, never inside a phrase (the SDK's writer).
+static void set_foot(lv_obj_t *l, const char *s) { trx_lbl_keys(l, s, COMPACT, SW - 24); }
 
-// T209: the key legend. The compact foot has two lines; a line breaks between two keys, never inside a phrase.
-static void set_foot(lv_obj_t *l, const char *s)
-{
-    static char buf[256];
-    if (!COMPACT || strlen(s) >= sizeof(buf)) {
-        set_txt(l, s);
-        return;
-    }
-    const lv_font_t *f = lv_obj_get_style_text_font(l, LV_PART_MAIN);
-    lv_point_t sz;
-    lv_text_get_size(&sz, s, f, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
-    if (sz.x <= SW - 24) {
-        set_txt(l, s);
-        return;
-    }
-    snprintf(buf, sizeof(buf), "%s", s);
-    char *cut = 0;
-    for (char *c = strstr(buf, "    "); c; c = strstr(c + 4, "    ")) {
-        char keep = *c;
-        *c = 0;
-        lv_text_get_size(&sz, buf, f, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
-        *c = keep;
-        if (sz.x > SW - 24) {
-            break;
-        }
-        cut = c;
-    }
-    if (cut) {
-        *cut = '\n';
-        memmove(cut + 1, cut + 4, strlen(cut + 4) + 1);
-    }
-    set_txt(l, buf);
-}
 
-static void set_col(lv_obj_t *l, uint32_t col)
-{
-    if (!l) {
-        return;
-    }
-    lv_color_t c = lv_color_hex(col);
-    lv_color_t o = lv_obj_get_style_text_color(l, LV_PART_MAIN);
-    if (o.red != c.red || o.green != c.green || o.blue != c.blue) {
-        lv_obj_set_style_text_color(l, c, 0);
-    }
-}
-
-static void set_hidden(lv_obj_t *o, bool h)
-{
-    if (!o) {
-        return;
-    }
-    if (lv_obj_has_flag(o, LV_OBJ_FLAG_HIDDEN) != h) {
-        lv_obj_set_flag(o, LV_OBJ_FLAG_HIDDEN, h);
-    }
-}
 
 // T167: a panel over the screen sits in the overlay container (last child of the screen), where LVGL's search for the topmost covering
 // object finds it: a changed label inside it never draws the screen below into the picture that is being shown. Every page change of such a
 // panel (show, new page, hide) goes through TrxPage / trx_page_hide() (trxview.h, T167 5.9); tests/hostapp/pages_lint.sh keeps it so.
 
-// The selection is four thin objects (a frame and a wider bar on the left), shown or hidden: moving it redraws those strips
+// The wizard's selection (WizStyle, trx_marks_build): four thin strips, a frame and a wider bar on the left; moving it redraws those strips
 // and not the two rows, whose tinted background the first version restyled (84,000 px for one key press; T101 areas).
 #define MARK_T 2                                // frame thickness
 #define MARK_BAR 5                              // the bar on the left
-static void marks_build(lv_obj_t **mk, lv_obj_t *par, int x, int y, int w, int h)
-{
-    mk[0] = box(par, x, y, w, MARK_T, C_HOST, 0);
-    mk[1] = box(par, x, y + h - MARK_T, w, MARK_T, C_HOST, 0);
-    mk[2] = box(par, x, y, MARK_BAR, h, C_HOST, 0);
-    mk[3] = box(par, x + w - MARK_T, y, MARK_T, h, C_HOST, 0);
-    for (int i = 0; i < 4; i++) {
-        lv_obj_set_flag(mk[i], LV_OBJ_FLAG_CLICKABLE, false);
-        set_hidden(mk[i], true);
-    }
-}
 
-static void marks_show(lv_obj_t **mk, bool on)
-{
-    if (!mk[0]) {
-        return;
-    }
-    for (int i = 0; i < 4; i++) {
-        set_hidden(mk[i], !on);
-    }
-}
 
 static void row_style(Row &r, bool on)
 {
-    marks_show(r.mk, on);
+    trx_logo_row_select(r, on);
 }
 
-#define BADGE_W (COMPACT ? 112 : 150)
 #define DEF_W (COMPACT ? 70 : 78)
 #ifdef HC_CFG_MARKER_LONG
 #define CFGM_W (COMPACT ? 52 : 60)         // T223 D6: the boot menu's config column ("config")
@@ -1129,36 +961,15 @@ static void row_style(Row &r, bool on)
 
 // T209 D6 (Alex 2026-11-12): the boot menu row is the mock-up's: the logo at its full size (32 x 32, as before T209) on the left, then the name, then the
 // version right-aligned on the same line, then the badges. No path in the row (it is the detail line under the list). The row is as high as the logo needs.
+// T239.6 D19: the row is the SDK's logo row (trxlogorow.h); what stays here is the host's geometry and the mapping from HcEntryRow.
 #define LROW_H 38                                  // 32 px logo + 3 px above and below inside the 1 px frame
 #define LROW_P (LROW_H + 2)
 #define LROW_TX 70                                 // the name starts right of the 48 px logo tile (as before T209)
-#define PIC_D 22                                    // T209 D10: the pictogram (menu_pictos.h, 22 x 22)
-#define PIC_GREEN 0x35C25F
-#define PIC_YELLOW 0xF2B01E
-#define PIC_RED 0xE5484D
-static lv_draw_buf_t pic_buf[3];
-static void pic_init(void)
-{
-    static const uint8_t *const d[3] = { PICTO_OK, PICTO_CHECK, PICTO_BAD };
-    if (!pic_buf[0].data) {
-        for (int k = 0; k < 3; k++) {
-            lv_draw_buf_init(&pic_buf[k], PIC_D, PIC_D, LV_COLOR_FORMAT_A8, 24, (void *)d[k], 24 * PIC_D);
-        }
-    }
-}
-static uint32_t pic_col(int g) { return g == HCP_OK ? PIC_GREEN : g == HCP_CHECK ? PIC_YELLOW : PIC_RED; }
+#define PIC_GREEN TRX_PIC_GREEN
+#define PIC_RED TRX_PIC_RED
+static uint32_t pic_col(int g) { return trx_state_pic_color(g); }
 #define LROW_VER_W (COMPACT ? 96 : 150)           // the version's widest label ("0.3.0-dev+85acf2b0" of a test build, T221, cut to its SemVer at 480p so the name keeps its room; "full firmware"; "packaged firmware" of T254 D8 is cut with "..." at 480p); the label is as wide as its text (T209 D16)
 #define RGRP_GAP 6                                // left of the version: to the config marker (boot row, T223 D7) or the pictogram (editor row)
-// T209 D16: the width the version text takes (label width as set_txt would give it), 0 for none
-static int ver_w(const char *s)
-{
-    if (!s[0]) {
-        return 0;
-    }
-    lv_point_t sz;
-    lv_text_get_size(&sz, s, F_SMALL, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
-    return sz.x + 4 < LROW_VER_W ? sz.x + 4 : LROW_VER_W;
-}
 // T209 D20: one version column for the whole list (the widest version of any entry, not of the visible page: it does not jump while scrolling); the pictograms stand left of it
 static int ver_col_w(void)
 {
@@ -1166,7 +977,7 @@ static int ver_col_w(void)
     for (int i = 0; i < cfg.n; i++) {
         char b[24];
         hc_entry_ver(i, b, sizeof(b));
-        const int w = ver_w(b);
+        const int w = trx_logo_ver_w(b, F_SMALL, LROW_VER_W);
         m = w > m ? w : m;
     }
     return m;
@@ -1178,250 +989,117 @@ static int ver_col_w(void)
 #define TB_GAP 6
 #define TB_BG 0x5B49C8
 #define TB_INK 0xEDE9FF
-static int vcol_w;                                  // set by update_menu / update_edit before the rows are filled
-static void build_mrow(Row &r, lv_obj_t *par, int x, int y, int w, int h)
-{
-    r.box = box(par, x, y, w, h, C_PANEL, 1, C_LINE);
-    r.w = w;
-    r.ic = box(r.box, 10, (h - 2 - ICON_W) / 2, ICON_TILE_W, ICON_W, C_PANEL2, 0);
-    r.icl = fit1(txt(r.ic, 4, (ICON_W - lv_font_get_line_height(F_SMALL)) / 2, "", F_SMALL, C_MUTED, 40), 40);
-    r.img = lv_image_create(r.ic);
-    lv_obj_set_pos(r.img, 0, 0);
-    lv_obj_set_size(r.img, ICON_W, ICON_W);       // the picture's own size: no bars, no fractional zoom
-    lv_image_set_scale(r.img, 256);               // 1:1 in the 960 x 540 layer; the pixel layer's own x2 (PX_CTRL 0x22) is whole
-    set_hidden(r.img, true);
-    const int ty = (h - 2 - lv_font_get_line_height(F_TEXT)) / 2;
-    r.a = fit1(txt(r.box, LROW_TX, ty, "", F_TEXT, C_INK, w - LROW_TX - 10), w - LROW_TX - 10);
-    r.b = fit1(txt(r.box, w - 10, (h - 2 - lv_font_get_line_height(F_SMALL)) / 2, "", F_SMALL, C_MUTED, LROW_VER_W), LROW_VER_W);       // the version; x is set by fill_mrow
-    lv_obj_set_style_text_align(r.b, LV_TEXT_ALIGN_RIGHT, 0);
-    const int by = (h - 2 - BADGE_H) / 2;
-    const int bty = (BADGE_H - 2 - lv_font_get_line_height(F_SMALL)) / 2;
-    // T209 D10: the state is a round pictogram (A8 mask, tinted: a disc with the glyph cut out), all the same size; x is set by fill_mrow
-    pic_init();
-    r.stb = lv_image_create(r.box);
-    lv_obj_set_pos(r.stb, w - 10 - PIC_D, (h - 2 - PIC_D) / 2);             // x is set by fill_mrow
-    lv_obj_set_size(r.stb, PIC_D, PIC_D);
-    lv_image_set_src(r.stb, &pic_buf[HCP_OK]);
-    lv_obj_set_style_image_recolor_opa(r.stb, LV_OPA_COVER, 0);
-    lv_obj_set_style_image_recolor(r.stb, lv_color_hex(PIC_GREEN), 0);
-    r.pcs = HCP_OK;
-    r.stl = NULL;
-    r.tb = box(r.box, w - 10 - TB_W, (h - 2 - TB_W) / 2, TB_W, TB_W, TB_BG, 0);
-    r.tl = txt(r.tb, 0, (TB_W - lv_font_get_line_height(F_SMALL)) / 2, "", F_SMALL, TB_INK, TB_W);
-    lv_obj_set_style_text_align(r.tl, LV_TEXT_ALIGN_CENTER, 0);
-    r.defb = box(r.box, w - 10 - BADGE_W - DEF_W - 6, by, DEF_W, BADGE_H, C_HOST, 0);
-    r.defl = txt(r.defb, 0, bty + 1, "auto", F_SMALL, C_BG, DEF_W);
-    lv_obj_set_style_text_align(r.defl, LV_TEXT_ALIGN_CENTER, 0);
-    r.cfb = box(r.box, w - 10 - BADGE_W - CFG_W - 6, by, CFG_W, BADGE_H, C_PANEL2, 1, C_HOST);
-    r.cfl = fit1(txt(r.cfb, 6, bty, "", F_SMALL, C_HOST, CFG_W - 12), CFG_W - 12);
-    marks_build(r.mk, r.box, -1, -1, w, h);          // last: on top of the row's own widgets
-}
-
-// Row i of the boot menu: logo (or the text tile), name, version, badges.
-static void fill_mrow(Row &r, int i)
-{
-    HcEntryRow v;
-    if (!hc_row_entry(i, true, &v)) {
-        set_hidden(r.box, true);
-        return;
-    }
-    set_hidden(r.box, false);
-    const uint16_t *icon = icon_c_ok[i] ? icon_c[i] : 0;
-    {   // T209 D15: the tile text is centred in the tile and shortened by whole letters until it fits (never cut by dots)
-        char tl[sizeof(v.tile)];
-        snprintf(tl, sizeof(tl), "%s", v.tile);
-        lv_point_t tsz = { 0, 0 };
-        for (int n = (int)strlen(tl); n > 0; n--) {
-            lv_text_get_size(&tsz, tl, F_SMALL, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
-            if (tsz.x + 4 <= 40) break;           // the label box is 40 wide (set_txt adds 4)
-            tl[n - 1] = 0;
-        }
-        set_txt(r.icl, tl);
-        lv_obj_set_x(r.icl, (ICON_TILE_W - tsz.x - 4) / 2);
-    }
-    if (icon) {
-        if (r.ip != icon || r.gen != icons_gen) {
-            lv_draw_buf_init(&r.dsc, 32, 32, LV_COLOR_FORMAT_RGB565, 64, (void *)icon, ICON_PX * 2);
-            lv_image_set_src(r.img, &r.dsc);
-            lv_obj_invalidate(r.img);
-            r.ip = icon;
-            r.gen = icons_gen;
-        }
-    } else {
-        r.ip = 0;
-    }
-    set_hidden(r.img, !icon);
-    set_hidden(r.icl, icon != 0);
-    // a picture sits in a box of exactly its size (the 48 wide box is the text tile's); the text column stays where it is
-    const int ix = icon ? 10 + (ICON_TILE_W - ICON_W) / 2 : 10, iw = icon ? ICON_W : ICON_TILE_W;
-    const int iy = (LROW_H - 2 - ICON_W) / 2;       // not the live height: a row hidden at its first fill has none yet, which put the tile 17 px above the row
-    if (lv_obj_get_x(r.ic) != ix) {
-        lv_obj_set_pos(r.ic, ix, iy);
-    }
-    if (lv_obj_get_style_width(r.ic, LV_PART_MAIN) != iw) {
-        lv_obj_set_width(r.ic, iw);
-    }
-    // from the right (T209 D16, T223 D7, Alex 2026-11-16: "the tick pictograms at the far right edge"): the pictogram at the right edge, the type badge
-    // left of it, the version left of that (as wide as its text); then "auto", the config marker; the name takes what is left
-    const int vw = vcol_w;
-    const int px = r.w - 10 - PIC_D;
-    const int tx = px - TB_GAP - TB_W;
-    const int vx = tx - TB_GAP - vw;
-    const int lx = vx - (vw ? RGRP_GAP : 0);
-    if (lv_obj_get_x(r.b) != vx) {
-        lv_obj_set_x(r.b, vx);
-    }
-    if (lv_obj_get_x(r.stb) != px) {
-        lv_obj_set_x(r.stb, px);
-    }
-    if (lv_obj_get_x(r.tb) != tx) {
-        lv_obj_set_x(r.tb, tx);
-    }
-    {
-        const char lt[2] = { v.ctype, 0 };
-        set_txt(r.tl, lt);                         // the label is the square's width at x 0 and centred (build_mrow): the letter sits in the middle
-        set_hidden(r.tb, !v.ctype);
-    }
-    // T223 D5/D6: a table, the columns keep their place whether the row has a mark or not: name | auto | config | pictogram | version
-    const int cx = lx - 6 - CFGM_W;
-    const int dx = cx - 6 - DEF_W;
-    const int nleft = dx - 8;
-    if (lv_obj_get_x(r.defb) != dx) {
-        lv_obj_set_x(r.defb, dx);
-    }
-    if (lv_obj_get_x(r.cfb) != cx) {
-        lv_obj_set_x(r.cfb, cx);
-    }
-    if (lv_obj_get_width(r.cfb) != CFGM_W) {
-        lv_obj_set_width(r.cfb, CFGM_W);
-    }
-    const int want = nleft - LROW_TX;
-    if (want != (int)(intptr_t)lv_obj_get_user_data(r.a)) {
-        lv_obj_set_width(r.a, want);
-        lv_obj_set_user_data(r.a, (void *)(intptr_t)want);
-    }
-    set_txt_mid(r.a, v.name);
-    set_txt(r.b, v.ver);
-    if (vw && lv_obj_get_style_width(r.b, LV_PART_MAIN) != vw) {   // the label is the column's width; its text stands at the right (D20)
-        lv_obj_set_width(r.b, vw);
-    }
-    if (r.pcs != v.pic) {
-        lv_image_set_src(r.stb, &pic_buf[v.pic]);
-        lv_obj_set_style_image_recolor(r.stb, lv_color_hex(pic_col(v.pic)), 0);
-        r.pcs = v.pic;
-    }
-    set_hidden(r.defb, !v.def);
-    set_txt(r.cfl, v.cfgmark);
-    {
-        lv_point_t msz = { 0, 0 };
-        lv_text_get_size(&msz, v.cfgmark, F_SMALL, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
-        lv_obj_set_x(r.cfl, (CFGM_W - 2 - (msz.x + 4)) / 2);
-    }
-    set_hidden(r.cfb, !v.cfgmark[0]);
-}
-
 // T209 D8 (Alex 2026-11-12): the editor row is the boot menu's row as it was before T209 (fcd8abd9a^1), copied, without the logo: the name (F_TEXT), under it the
 // path (F_SMALL), the version, the pictogram and the badges at the right (D16). Same row height (56) as that row; the pitch is 60 so five rows fit above the status line on the full canvas.
 #define EROW_H 56
 #define EROW_P 60
 #define EROW_TX 12                            // the text starts at 12 (no logo)
-static void build_erow(Row &r, lv_obj_t *par, int x, int y, int w, int h)
+static int vcol_w;                                  // set by update_menu / update_edit before the rows are filled
+// The host's numbers for the SDK's logo row: the boot menu's (logo, table) or the editor's (no logo, flow).
+static TrxLogoCfg logo_cfg(bool menu)
 {
-    r.box = box(par, x, y, w, h, C_PANEL, 1, C_LINE);
-    r.w = w;
-    const int tx = EROW_TX, room = w - tx - 10;        // the widest the name can be; fill_erow sets what the right group leaves (T209 D16)
-    r.a = fit1(txt(r.box, tx, 6, "", F_TEXT, C_INK, room), room);
-    r.b = fit1(txt(r.box, tx, 30, "", F_SMALL, C_MUTED, room), room);
-    r.vl = fit1(txt(r.box, w - 10, (h - 2 - lv_font_get_line_height(F_SMALL)) / 2, "", F_SMALL, C_MUTED, LROW_VER_W), LROW_VER_W);   // x set by fill_erow
-    lv_obj_set_style_text_align(r.vl, LV_TEXT_ALIGN_RIGHT, 0);
-    const int by = 17;
-    // T209 D12: the state is the boot menu's pictogram, at the right end, no word box
-    pic_init();
-    r.stb = lv_image_create(r.box);
-    lv_obj_set_pos(r.stb, w - 10 - PIC_D, (h - 2 - PIC_D) / 2);
-    lv_obj_set_size(r.stb, PIC_D, PIC_D);
-    lv_image_set_src(r.stb, &pic_buf[HCP_OK]);
-    lv_obj_set_style_image_recolor_opa(r.stb, LV_OPA_COVER, 0);
-    lv_obj_set_style_image_recolor(r.stb, lv_color_hex(PIC_GREEN), 0);
-    r.pcs = HCP_OK;
-    r.stl = NULL;
-    r.defb = box(r.box, w - 10 - PIC_D - DEF_W - 6, by, DEF_W, 22, C_HOST, 0);
-    r.defl = txt(r.defb, 0, 2, "auto", F_SMALL, C_BG, DEF_W);
-    lv_obj_set_style_text_align(r.defl, LV_TEXT_ALIGN_CENTER, 0);
-    r.cfb = box(r.box, w - 10 - PIC_D - CFG_W - 6, by, CFG_W, 22, C_PANEL2, 1, C_HOST);
-    r.cfl = fit1(txt(r.cfb, 6, 2, "", F_SMALL, C_HOST, CFG_W - 12), CFG_W - 12);
-    marks_build(r.mk, r.box, -1, -1, w, h);          // last: on top of the row's own widgets
+    TrxLogoCfg c = {};
+    c.logo = menu;
+    c.h = menu ? LROW_H : EROW_H;
+    c.logo_w = ICON_W;
+    c.tile_w = ICON_TILE_W;
+    c.name_x = menu ? LROW_TX : EROW_TX;
+    c.f_name = F_TEXT;
+    c.f_small = F_SMALL;
+    c.ver_max = LROW_VER_W;
+    c.ver_gap = RGRP_GAP;
+    c.type_w = TB_W;
+    c.type_gap = TB_GAP;
+    c.type_bg = TB_BG;
+    c.type_ink = TB_INK;
+    c.auto_w = DEF_W;
+    c.cfg_w = menu ? CFGM_W : CFG_W;
+    c.cfg_room = CFG_W - 12;                        // as the rows always had it (the marker's label keeps the badge's room)
+    if (menu) {
+        const int bty = (BADGE_H - 2 - lv_font_get_line_height(F_SMALL)) / 2;
+        c.badge_h = BADGE_H;
+        c.badge_y = (LROW_H - 2 - BADGE_H) / 2;
+        c.auto_ly = bty + 1;
+        c.cfg_ly = bty;
+    } else {
+        c.badge_h = 22;
+        c.badge_y = 17;
+        c.auto_ly = 2;
+        c.cfg_ly = 2;
+        c.name_y = 6;
+        c.sub_y = 30;
+    }
+    c.ink = C_INK;
+    c.muted = C_MUTED;
+    c.panel = C_PANEL;
+    c.panel2 = C_PANEL2;
+    c.line = C_LINE;
+    c.accent = C_HOST;
+    c.mark_t = MARK_T;
+    c.mark_bar = MARK_BAR;
+    c.bg = C_BG;
+    return c;
 }
 
-// Row i of the editor: the same entries as the menu, the subline is the path. Right group as in the menu (T209 D16): version (far right), the pictogram directly
-// beside it, "auto", "N configs"; the name and the path take what is left of the row.
-static void fill_erow(Row &r, int i)
+// Row i of the boot menu (logo or text tile, name, version, badges) and of the editor (the same entries, the path as the second line): the entry's texts into the logo row.
+static void fill_logo_row(Row &r, int i, bool menu)
 {
     HcEntryRow v;
     if (!hc_row_entry(i, true, &v)) {
-        set_hidden(r.box, true);
+        trx_logo_row_fill(r, 0);
         return;
     }
-    set_hidden(r.box, false);
-    const int vw = vcol_w;
-    const int vx = r.w - 10 - vw;
-    const int px = vx - (vw ? RGRP_GAP : 0) - PIC_D;
-    const int dx = px - 6 - DEF_W;
-    const int cx = (v.def ? dx : px) - 6 - CFG_W;
-    const int nleft = (v.cfgbadge[0] ? cx : v.def ? dx : px) - 8;
-    {
-        const int want = nleft - EROW_TX;
-        if (want != (int)(intptr_t)lv_obj_get_user_data(r.a)) {
-            lv_obj_set_width(r.a, want);
-            lv_obj_set_user_data(r.a, (void *)(intptr_t)want);
-            lv_obj_set_width(r.b, want);
-            lv_obj_set_user_data(r.b, (void *)(intptr_t)want);
-        }
-    }
-    set_txt_mid(r.a, v.name);
-    set_txt(r.b, v.sub);
-    set_txt(r.vl, v.ver);
-    if (vw && lv_obj_get_style_width(r.vl, LV_PART_MAIN) != vw) {
-        lv_obj_set_width(r.vl, vw);
-    }
-    if (lv_obj_get_x(r.vl) != vx) {
-        lv_obj_set_x(r.vl, vx);
-    }
-    if (lv_obj_get_x(r.stb) != px) {
-        lv_obj_set_x(r.stb, px);
-    }
-    if (r.pcs != v.pic) {
-        lv_image_set_src(r.stb, &pic_buf[v.pic]);
-        lv_obj_set_style_image_recolor(r.stb, lv_color_hex(pic_col(v.pic)), 0);
-        r.pcs = v.pic;
-    }
-    set_hidden(r.defb, !v.def);
-    if (lv_obj_get_x(r.defb) != dx) {
-        lv_obj_set_x(r.defb, dx);
-    }
-    if (lv_obj_get_x(r.cfb) != cx) {
-        lv_obj_set_x(r.cfb, cx);
-    }
-    set_txt(r.cfl, v.cfgbadge);
-    set_hidden(r.cfb, !v.cfgbadge[0]);
+    TrxLogoData d = {};
+    d.name = v.name;
+    d.sub = v.sub;
+    d.ver = v.ver;
+    d.tile = v.tile;
+    d.badge = menu ? v.cfgmark : v.cfgbadge;
+    d.pic = v.pic;
+    d.is_auto = v.def;
+    d.type = v.ctype;
+    d.icon = menu && icon_c_ok[i] ? icon_c[i] : 0;
+    d.icon_gen = icons_gen;
+    d.ver_w = vcol_w;
+    trx_logo_row_fill(r, &d);
 }
 
 // ---- header chips: rebuilt only when their text changed --------------------------------------------------------
-static int chip(lv_obj_t *par, int xr, const char *s, bool ok)
+// The frame of the host (T239.6 row 0): trx_shell's host variant draws the top bar, the rail and the foot and patches them in place (trx_shell's frame_patch).
+static const TrxRoute &host_route(void)
 {
-    lv_point_t sz;
-    lv_text_get_size(&sz, s, F_SMALL, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
-    int w = sz.x + 18;
-    if (xr - w < 0) {
-        return -6;                              // not enough room left in the holder (a narrow canvas): the chip is left out; the caller's `+ 6` gives the gap back
+    static TrxArea areas[NAV_N];
+    static TrxRoute route = { areas, NAV_N, false };
+    for (int i = 0; i < NAV_N; i++) {
+        areas[i] = { hc_nav_key(i), nav_title(i), 0, 0 };
     }
-    lv_obj_t *c = box(par, xr - w, COMPACT ? 5 : 8, w, 24, C_PANEL2, 1);
-    lv_obj_t *l = txt(c, 8, 2, s, F_SMALL, ok ? C_OK : C_MUTED);
-    lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_CLIP);
-    lv_obj_set_width(l, sz.x + 2);
-    return w;
+    return route;
 }
 
+// The header chips as they were last read: hc_chips runs only when the screen is built and when update_chips sees their signature change; a frame drawn
+// for another reason (update_nav) shows the chips it has.
+static HcChip s_chips[TRX_HOST_CHIPS_MAX];
+static int s_nchips;
+static void chips_read(void) { s_nchips = hc_chips(s_chips, TRX_HOST_CHIPS_MAX); }
+
+static lv_obj_t *host_frame(void)
+{
+    static TrxHostLook look;
+    static TrxShellInfo info;
+    memset(&info, 0, sizeof(info));
+    info.product = "TRX64";
+    info.section = "host";
+    info.host = &look;
+    look.nav_w = COMPACT ? nav_w_compact() : 170;
+    for (int i = 0; i < s_nchips; i++) {
+        look.chips[i].label = s_chips[i].text;
+        look.chips[i].ok = s_chips[i].ok;
+    }
+    look.nchips = (uint8_t)s_nchips;
+    return trx_shell(scr, info, host_route(), (int)nv.view, 0);
+}
+
+// ---- header chips: the SDK's frame redraws them when their text changed ------------------------------------------
 static void update_chips(void)
 {
     char sig[64];
@@ -1430,13 +1108,8 @@ static void update_chips(void)
         return;
     }
     strcpy(chips_sig, sig);
-    lv_obj_clean(chips_box);
-    HcChip ch[8];
-    int n = hc_chips(ch, 8);
-    int xr = CHIPS_W;
-    for (int i = 0; i < n; i++) {
-        xr -= chip(chips_box, xr, ch[i].text, ch[i].ok) + 6;
-    }
+    chips_read();
+    host_frame();
 }
 
 // ---- views: build once ------------------------------------------------------------------------------------------------
@@ -1463,15 +1136,15 @@ static void update_chips(void)
 #define foot_wm hc_foot(HCF_WM)
 #define foot_pm hc_foot(HCF_PM)
 static const int foot_all[] = { HCF_MENU, HCF_BROWSE, HCF_EDIT, HCF_NET, HCF_SET, HCF_BR_TXU, HCF_BR_ZIP, HCF_BR_INSPECT, HCF_BR_CFW, HCF_BR_BACKUP, HCF_BR_MEDIA, HCF_BR_PLAIN, HCF_BR_FILE,
-                                HCF_BR_DIR, HCF_BR_PICK_COPY, HCF_BR_PICK_MOVE, HCF_BR_ASK, HCF_BR_ASK_REG, HCF_BR_TXP, HCF_CFG_PATCH, HCF_CM_LIST, HCF_CM_EMPTY, HCF_CM_ASK1, HCF_CM_ASK2, HCF_WM, HCF_BR_PATCH };
+                                HCF_BR_DIR, HCF_BR_PICK_COPY, HCF_BR_PICK_MOVE, HCF_BR_ASK, HCF_BR_ASK_REG, HCF_BR_TXP, HCF_CFG_PATCH, HCF_CM_LIST, HCF_CM_EMPTY, HCF_CM_ASK1, HCF_CM_ASK2, HCF_WM, HCF_BR_PATCH, HCF_SET_ASK };
 
 static lv_obj_t *vhold;                         // T229: the views built after the first frame live in this container (below the overlay): adding a child to the screen
                                                 // would put the overlay out of last place, and moving it back redraws the whole screen (600-800 ms on the board)
 static lv_obj_t *view_box(int v)
 {
-    lv_obj_t *o = box(vhold ? vhold : scr, NAV_W, TOP_H, SW - NAV_W, CH, C_BG, 0);
+    lv_obj_t *o = trx_page_box(vhold ? vhold : scr, NAV_W, TOP_H, SW - NAV_W, CH);
     vwin[v] = o;
-    set_hidden(o, true);
+    trx_lbl_hide(o, true);
     return o;
 }
 
@@ -1501,17 +1174,16 @@ static lv_obj_t *bview(int v)
 static void build_menu(void)
 {
     lv_obj_t *p = view_box(V_MENU);
-    txt(p, CX0, COMPACT ? 8 : 14, page_title("menu"), F_TITLE, C_INK);
-    m_sub = fit1(txt(p, CX0, COMPACT ? 38 : 46, "", F_SMALL, C_MUTED, CW), CW);
-    m_pos = txt(p, CX0 + CW - 200, COMPACT ? 14 : 22, "", F_SMALL, C_MUTED, 200);      // T209: on the title's line, so the subtitle has the whole column
-    lv_obj_set_style_text_align(m_pos, LV_TEXT_ALIGN_RIGHT, 0);
-    m_hint = txt(p, CX0, 100, HC_NO_CORES_HINT, F_TEXT, C_MUTED);
+    trx_page_title(p, CX0, COMPACT ? 8 : 14, page_title("menu"));
+    m_sub = trx_page_line(p, CX0, COMPACT ? 38 : 46, CW);
+    m_pos = trx_page_pos(p, CX0 + CW - 200, COMPACT ? 14 : 22, 200);      // T209: on the title's line, so the subtitle has the whole column
+    m_hint = trx_page_hint(p, CX0, 100, HC_NO_CORES_HINT);
     for (int i = 0; i < mrows_full; i++) {
-        build_mrow(mrow[i], p, CX0, MENU_ROW0 + i * LROW_P, CW, LROW_H);
+        trx_logo_row_build(mrow[i], p, CX0, MENU_ROW0 + i * LROW_P, CW, logo_cfg(true));
     }
-    m_note = fit1(txt(p, CX0, CH - 26, "", F_SMALL, C_MUTED, CW), CW);
-    m_note2 = fit1(txt(p, CX0, CH - 26, "", F_SMALL, C_MUTED, CW), CW);      // T290 D10: after the state word, "- RETURN starts with: <config>"
-    lv_obj_set_width(m_note2, 1);                                           // as wide as its text (set_txt): empty, it invalidates nothing when it moves
+    m_note = trx_page_line(p, CX0, CH - 26, CW);
+    m_note2 = trx_page_line(p, CX0, CH - 26, CW);      // T290 D10: after the state word, "- RETURN starts with: <config>"
+    lv_obj_set_width(m_note2, 1);                                           // as wide as its text (trx_lbl_set): empty, it invalidates nothing when it moves
 }
 
 // T209 D10/D14: the status line (the note slot) of the boot menu and of the editor shows the selected row's state word while there is no note
@@ -1519,12 +1191,11 @@ static void state_status(lv_obj_t *slot)
 {
     HcEntryRow v;
     if (nv.note[0] || !hc_row_entry(nv.sel, true, &v)) {
-        set_txt(slot, nv.note);
-        set_col(slot, note_color());
+        trx_question_line(slot, nv.note, note_color());      // the note: a question, the arm note of DEL DEL, or a message
         return;
     }
-    set_txt(slot, v.badge);
-    set_col(slot, pic_col(v.pic));
+    trx_lbl_set(slot, v.badge);
+    trx_lbl_col(slot, pic_col(v.pic));
 }
 static void menu_status(void)
 {
@@ -1542,13 +1213,13 @@ static void menu_status(void)
     }
     lv_point_t sz;
     lv_text_get_size(&sz, lv_label_get_text(m_note), lv_obj_get_style_text_font(m_note, LV_PART_MAIN), 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
-    const int x = sz.x + 4;                                     // where the state word's label ends (set_txt makes it as wide as its text + 4)
+    const int x = sz.x + 4;                                     // where the state word's label ends (trx_lbl_set makes it as wide as its text + 4)
     if (lv_obj_get_x(m_note2) != CX0 + x) {
         lv_obj_set_pos(m_note2, CX0 + x, CH - 26);
     }
     lv_obj_set_user_data(m_note2, (void *)(intptr_t)(CW - x));
-    set_txt(m_note2, t);
-    set_col(m_note2, C_MUTED);
+    trx_lbl_set(m_note2, t);
+    trx_lbl_col(m_note2, C_MUTED);
 }
 
 static void update_menu(void)
@@ -1558,16 +1229,16 @@ static void update_menu(void)
     HcMenuTexts t;
     vcol_w = ver_col_w();
     hc_menu_texts(nv.mfirst, total, &t);
-    set_hidden(m_hint, !t.hint_on);
-    set_txt(m_hint, t.hint);
-    set_txt(m_sub, t.sub);
-    set_txt(m_pos, t.pos);
+    trx_lbl_hide(m_hint, !t.hint_on);
+    trx_lbl_set(m_hint, t.hint);
+    trx_lbl_set(m_sub, t.sub);
+    trx_lbl_set(m_pos, t.pos);
     for (int i = 0; i < mrows_full; i++) {
         if (i >= MROWS) {
-            set_hidden(mrow[i].box, true);
+            trx_lbl_hide(mrow[i].box, true);
             continue;
         }
-        fill_mrow(mrow[i], nv.mfirst + i);
+        fill_logo_row(mrow[i], nv.mfirst + i, true);
         if (nv.mfirst + i < total) {
             row_style(mrow[i], nv.mfirst + i == nv.sel);
         }
@@ -1582,22 +1253,22 @@ static void build_edit(void)
 {
     lv_obj_t *p = bview(V_EDIT);
     BSTEP {
-        txt(p, CX0, COMPACT ? 8 : 14, page_title("edit"), F_TITLE, C_INK);
+        trx_page_title(p, CX0, COMPACT ? 8 : 14, page_title("edit"));
         sub1(p, "Order, auto entry and names (boot.cfg on the flash disk). Boot behaviour: F8.", "Order, auto entry and names (boot.cfg). Boot behaviour: F8.");
-        e_pos = txt(p, CX0 + CW - 200, COMPACT ? 14 : 22, "", F_SMALL, C_MUTED, 200);
-        lv_obj_set_style_text_align(e_pos, LV_TEXT_ALIGN_RIGHT, 0);
-        lv_obj_t *pn = box(p, CX0, COMPACT ? 64 : 74, CW, ED_PN_H, C_PANEL, 1);
+        e_pos = trx_page_pos(p, CX0 + CW - 200, COMPACT ? 14 : 22, 200);
         // T209 D19 (Alex 2026-11-13): two lines, the auto core with its auto config and the file of the menu; the boot behaviour is an F8 setting
-        e_def = fit1(txt(pn, 12, 8, "", F_SMALL, C_INK, CW - 24), CW - 24);
-        e_menu = fit1(txt(pn, 12, 30, "", F_SMALL, C_INK, CW - 24), CW - 24);
+        lv_obj_t *ed_lines[2];
+        trx_info_panel(p, CX0, COMPACT ? 64 : 74, CW, ED_PN_H, ed_lines, 2, 22);
+        e_def = ed_lines[0];
+        e_menu = ed_lines[1];
     }
     for (int i = 0; i < EROWS; i++) {
         BSTEP {
-            build_erow(erow[i], p, CX0, (COMPACT ? 64 : 74) + ED_PN_H + 12 + i * EROW_P, CW, EROW_H);
+            trx_logo_row_build(erow[i], p, CX0, (COMPACT ? 64 : 74) + ED_PN_H + 12 + i * EROW_P, CW, logo_cfg(false));
         }
     }
     BSTEP {
-        e_note = fit1(txt(p, CX0, CH - 26, "", F_SMALL, C_MUTED, CW), CW);
+        e_note = trx_page_line(p, CX0, CH - 26, CW);
     }
 }
 
@@ -1608,11 +1279,11 @@ static void update_edit(void)
     HcEditTexts t;
     vcol_w = ver_col_w();
     hc_edit_texts(nv.efirst, &t);
-    set_txt_mid(e_def, t.autol);
-    set_txt(e_menu, t.menu);
-    set_txt(e_pos, t.pos);
+    trx_lbl_set_mid(e_def, t.autol);
+    trx_lbl_set(e_menu, t.menu);
+    trx_lbl_set(e_pos, t.pos);
     for (int i = 0; i < EROWS; i++) {
-        fill_erow(erow[i], nv.efirst + i);
+        fill_logo_row(erow[i], nv.efirst + i, false);
         if (nv.efirst + i < cfg.n) {
             row_style(erow[i], nv.efirst + i == nv.sel);
         }
@@ -1624,86 +1295,39 @@ static void update_edit(void)
 static void build_browse(void)
 {
     lv_obj_t *p = bview(V_BROWSE);
-    // the list on the left, the file's panel on the right; the compact layout gives the panel less (a third) and the list the rest
-    int rw = COMPACT ? (CW - 16) / 2 : CW / 2 - 8;
-    int lw = COMPACT ? CW - 16 - rw : CW / 2 - 8;
-    int top = COMPACT ? 64 : 74;
-    int ph = CH - top - 30;                               // T223 R2: the panels end 4 px above the note line (CH - 26), not under it
-    // the value column of the right panel: compact, it starts after the longest key of either mode of the panel (a key is never cut to dots)
-    static const char *const key_words[] = { "Version", "Contract", "FPGA", "Core", "Application", "SHA-256", "Status", "Size", "Contents", "Boot menu", "Access", "Format" };
-    int rk = 130;
-    if (COMPACT) {
-        int kw = 0;
-        for (const char *k : key_words) {
-            lv_point_t ksz;
-            lv_text_get_size(&ksz, k, F_SMALL, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
-            kw = ksz.x > kw ? ksz.x : kw;
-        }
-        rk = 12 + kw + 10;
-    }
-    int szw = COMPACT ? 70 : 86;
+    const TrxBrowseGeo g = { CX0, CW, CH, COMPACT };
     BSTEP {
-        txt(p, CX0, COMPACT ? 8 : 14, page_title("browse"), F_TITLE, C_INK);
+        trx_page_title(p, CX0, COMPACT ? 8 : 14, page_title("browse"));
         b_sub = sub1(p, "Media and files. A adds to the menu, C copy, M move, DEL delete, F format a medium.", "A adds to the menu, C copy, M move, DEL delete, F format.");
-        lv_obj_t *left = box(p, CX0, top, lw, ph, C_PANEL, 1);
-        b_left = left;
-        b_path = fit1(txt(left, 10, 6, "", F_TEXT, C_OK, lw - 20), lw - 20);
-        b_lw = lw;
-        b_pos = txt(left, lw - 10 - 130, 8, "", F_SMALL, C_MUTED, 130);      // ux-review R5: "13-24 of 784" on the path's line, right-aligned like the boot menu's
-        lv_obj_set_style_text_align(b_pos, LV_TEXT_ALIGN_RIGHT, 0);
-        b_empty = txt(left, 10, 40, "", F_SMALL, C_MUTED);
-        marks_build(b_hl, left, 4, 34, lw - 8, 24);
+        trx_browse_build_list(bw, p, g);
     }
     for (int i = 0; i < BROWS; i++) {
         BSTEP {
-            lv_obj_t *left = b_left;
-            int y = 36 + i * 26;
-            b_mark[i] = txt(left, 12, y, "", F_SMALL, C_MUTED);
-            b_name[i] = fit1(txt(left, 34, y, "", F_SMALL, C_INK, lw - 34 - szw - 20), lw - 34 - szw - 20);
-            b_size[i] = fit1(txt(left, lw - szw - 10, y, "", F_SMALL, C_MUTED, szw), szw);
+            trx_browse_build_row(bw, i);
         }
     }
     BSTEP {
-        b_right = box(p, CX0 + lw + 16, top, rw, ph, C_PANEL, 1);
-        r_title = fit1(txt(b_right, 12, COMPACT ? 8 : 10, "", F_TEXT, C_INK, rw - 24), rw - 24);
+        trx_browse_build_panel(bw, p);
     }
-    static const char *keys[7] = { "Version", "Contract", "FPGA", "Core", "Application", "SHA-256", "Status" };
-    int ky = COMPACT ? 36 : 44, kp = COMPACT ? 20 : 22;
-    for (int i0 = 0; i0 < 7; i0 += 2) {                   // T229 B: two rows of the panel per step (a step may take about 30 ms)
+    for (int i0 = 0; i0 < TRX_BROWSE_KV; i0 += 2) {       // T229 B: two rows of the panel per step (a step may take about 30 ms)
         BSTEP {
-            for (int i = i0; i < 7 && i < i0 + 2; i++) {
-                r_key[i] = fit1(txt(b_right, 12, ky + i * kp, keys[i], F_SMALL, C_MUTED, COMPACT ? rk - 12 : 0), COMPACT ? rk - 12 : 200);
-                r_val[i] = fit1(txt(b_right, rk, ky + i * kp, "", F_SMALL, C_INK, rw - rk - 12), rw - rk - 12);
-            }
+            trx_browse_build_kv(bw, i0, i0 + 2);
         }
     }
     BSTEP {
-        r_msg = txt(b_right, 12, ky + 7 * kp + 8, "", F_SMALL, C_OK, rw - 24);
-        r_err = txt(b_right, 12, 40, "", F_SMALL, C_MUTED, rw - 24);
-        b_note = fit1(txt(p, CX0, CH - 26, "", F_SMALL, C_MUTED, CW), CW);
+        trx_browse_build_msgs(bw);
+        b_note = trx_page_line(p, CX0, CH - 26, CW);
     }
-}
-
-static void set_rkeys(int mode)
-{
-    EN(A_BROWSE);
-    if (mode == rk_mode) {
-        return;
-    }
-    for (int i = 0; i < 7; i++) {
-        set_txt(r_key[i], hc_panel_key(mode, i));
-    }
-    rk_mode = mode;
 }
 
 // A cell of a page: its text when the core says it is to be written, its colour when it names one.
 static void put_cell(lv_obj_t *l, const HcCell &c)
 {
     if (c.set) {
-        set_txt(l, c.text);
+        trx_lbl_set(l, c.text);
     }
     if (c.tone) {
-        set_col(l, tone_col(c.tone));
+        trx_lbl_col(l, tone_col(c.tone));
     }
 }
 
@@ -1713,39 +1337,26 @@ static void browse_right_update(void)
     EN(A_BROWSE);
     static HcPanel p;
     hc_browse_panel(&p);
-    set_rkeys(p.keys_mode);
-    for (int i = 0; i < 7; i++) {
-        set_hidden(r_key[i], !p.kv_vis[i]);
-        set_hidden(r_val[i], !p.kv_vis[i]);
+    static TrxBrowsePanel v;
+    v.keys_mode = p.keys_mode;
+    for (int i = 0; i < TRX_BROWSE_KV; i++) {
+        v.keys[i] = hc_panel_key(p.keys_mode, i);
+        v.kv_vis[i] = p.kv_vis[i];
+        v.val[i] = { p.val[i].set ? p.val[i].text : 0, p.val[i].tone != 0, p.val[i].tone ? tone_col(p.val[i].tone) : 0 };
     }
-    set_hidden(r_msg, !p.msg_vis);
-    set_hidden(r_err, !p.err_vis);
-    put_cell(r_title, p.title);
-    for (int i = 0; i < 7; i++) {
-        put_cell(r_val[i], p.val[i]);
-    }
-    put_cell(r_msg, p.msg);
-    put_cell(r_err, p.err);
+    v.msg_vis = p.msg_vis;
+    v.err_vis = p.err_vis;
+    v.title = { p.title.set ? p.title.text : 0, p.title.tone != 0, p.title.tone ? tone_col(p.title.tone) : 0 };
+    v.msg = { p.msg.set ? p.msg.text : 0, p.msg.tone != 0, p.msg.tone ? tone_col(p.msg.tone) : 0 };
+    v.err = { p.err.set ? p.err.text : 0, p.err.tone != 0, p.err.tone ? tone_col(p.err.tone) : 0 };
+    trx_browse_set_panel(bw, v);
 }
 
-// Whole list: path, the visible window of rows, mark, manifest panel. Only the labels whose text changes are touched; LVGL keeps
-// 128 invalid areas (lv_conf.h), enough for 13 rows of three labels, so no rectangle is saved first any more.
-// The mark follows the selection: its four strips move to the row (the old and the new place are redrawn, nothing else).
+// The mark follows the selection (trxbrowse.cc moves its four strips).
 static void browse_mark(void)
 {
     EN(A_BROWSE);
-    static int shown_y = 34;
-    int y = 36 + (nv.bsel - nv.bfirst) * 26 - 2;
-    for (int i = 0; i < 4; i++) {
-        set_hidden(b_hl[i], !nv.bn);
-    }
-    if (y != shown_y) {
-        static const int dy[4] = { 0, 22, 0, 0 };
-        for (int i = 0; i < 4; i++) {
-            lv_obj_set_y(b_hl[i], y + dy[i]);
-        }
-        shown_y = y;
-    }
+    trx_browse_set_mark(bw, nv.bn != 0, nv.bsel - nv.bfirst);
 }
 
 // The footer of the File Browser for what is selected (T111).
@@ -1775,7 +1386,7 @@ static void browse_sub_update(void)
             t = z;
         }
     }
-    set_txt(b_sub, t);
+    trx_lbl_set(b_sub, t);
 }
 
 static void update_browse(void)
@@ -1784,34 +1395,20 @@ static void update_browse(void)
     char t[200];
     browse_sub_update();
     hc_nav_browse_first(BROWS);                              // T209 D3: scrolls while 2 rows are still hidden ahead of the selection (the model moves it; hc_nav() is const)
-    char pos[40];
+    char pos[40], empty[200];
     hc_browse_pos_text(pos, sizeof(pos), nv.bfirst, BROWS);
-    int pw = b_lw - 20 - (pos[0] ? 140 : 0);                 // the path gives way to the position
-    lv_obj_set_width(b_path, pw);
-    lv_obj_set_user_data(b_path, (void *)(intptr_t)pw);
-    set_txt(b_pos, pos);
     hc_browse_title(t, sizeof(t));
-    set_txt(b_path, t);
-    hc_browse_empty_text(t, sizeof(t));
-    set_txt(b_empty, t);
+    hc_browse_empty_text(empty, sizeof(empty));
+    trx_browse_set_head(bw, t, pos, empty);
     for (int i = 0; i < BROWS; i++) {
         HcBrowseRow r;
         bool on = hc_browse_row(nv.bfirst + i, &r);
-        set_hidden(b_mark[i], !on);
-        set_hidden(b_name[i], !on);
-        set_hidden(b_size[i], !on);
-        if (!on) {
-            continue;
-        }
-        set_txt(b_mark[i], r.mark);
-        set_txt_mid(b_name[i], r.name);                       // T209: a long name is cut in the middle
-        set_txt(b_size[i], r.size);
+        trx_browse_set_row(bw, i, on, on ? r.mark : "", on ? r.name : "", on ? r.size : "");
     }
     browse_mark();
     browse_right_update();
     browse_foot();
-    set_txt(b_note, nv.note);
-    set_col(b_note, note_color());
+    trx_question_line(b_note, nv.note, note_color());     // F3 replace question, DEL DEL arm note, or a message
 }
 
 // ---- T184: the network page (F7): the host app's Ethernet and FTP, and the board's WiFi state; the WiFi is set on the settings page (D3) ---------
@@ -1819,48 +1416,31 @@ static void update_browse(void)
 // "WiFi Enabled"). The WiFi page of F8 (build_wm) holds Use DHCP and the four static addresses as rows you change, and Select AP from list, Enter AP
 // manually, Connect to last AP, Disconnect and Forget APs as keys (its footer). The module is only asked by the 3 s status refresh and by the modal
 // lists, and never while a view is built; connect, disconnect and forget run on a task of their own (wifinet.cc).
-static lv_obj_t *n_wst, *n_wnet, *n_wip, *n_wmac, *n_note, *n_snm[NS_N], *n_sval[NS_N];
-static lv_obj_t *n_smk[NS_N][4];
+static lv_obj_t *n_wst, *n_wnet, *n_wip, *n_wmac, *n_note;
+static TrxBoxRow wm_row[NS_N];                              // the WiFi page's rows: name, value, selection
 static lv_obj_t *wm_root, *wm_a, *wm_b, *wm_c, *wm_note;   // the WiFi page of the settings (F8): its root, the three state lines, its note
 
 static void build_net(void)
 {
     lv_obj_t *p = bview(V_NET);
-    int pitch = COMPACT ? 19 : 22, ph = 4 * pitch + (COMPACT ? 12 : 14), y0 = COMPACT ? 62 : 74;
-    int vx = COMPACT ? 126 : 160, vw = CW - vx - 12;
+    int y0 = COMPACT ? 62 : 74, ph = trx_kvp_h(4);
     BSTEP {
-        txt(p, CX0, COMPACT ? 8 : 14, page_title("net"), F_TITLE, C_INK);
+        trx_page_title(p, CX0, COMPACT ? 8 : 14, page_title("net"));
         sub1(p, "The host app's own stack (lwIP). Lets a PC copy .cor bundles onto SD, USB and the flash disk.", "A PC can copy .cor bundles onto SD, USB and flash.");
-        lv_obj_t *pn = box(p, CX0, y0, CW, ph, C_PANEL, 1);
-        int y = COMPACT ? 6 : 7;
-        txt(pn, 12, y, item_title("net", "ethernet"), F_SMALL, C_MUTED);
-        n_eth = fit1(txt(pn, vx, y, "", F_SMALL, C_OK, vw), vw);
-        y += pitch;
-        txt(pn, 12, y, item_title("net", "ftp"), F_SMALL, C_MUTED);
-        n_ftp = fit1(txt(pn, vx, y, "", F_SMALL, C_INK, vw), vw);
-        y += pitch;
-        txt(pn, 12, y, item_title("net", "media"), F_SMALL, C_MUTED);
-        n_media = fit1(txt(pn, vx, y, "", F_SMALL, C_INK, vw), vw);
-        y += pitch;
-        txt(pn, 12, y, "REST", F_SMALL, C_MUTED);
-        n_rest = fit1(txt(pn, vx, y, "", F_SMALL, C_INK, vw), vw);
+        const char *lab[4] = { item_title("net", "ethernet"), item_title("net", "ftp"), item_title("net", "media"), "REST" };
+        const uint32_t tn[4] = { C_OK, 0, 0, 0 };
+        lv_obj_t *v[4];
+        trx_kvp(p, CX0, y0, CW, 4, lab, tn, v);
+        n_eth = v[0]; n_ftp = v[1]; n_media = v[2]; n_rest = v[3];
     }
     BSTEP {
         int y1 = y0 + ph + (COMPACT ? 6 : 8);
-        lv_obj_t *pw = box(p, CX0, y1, CW, ph, C_PANEL, 1);
-        int y = COMPACT ? 6 : 7;
-        txt(pw, 12, y, item_title("net", "wifi_state"), F_SMALL, C_MUTED);
-        n_wst = fit1(txt(pw, vx, y, "", F_SMALL, C_INK, vw), vw);
-        y += pitch;
-        txt(pw, 12, y, item_title("net", "wifi_net"), F_SMALL, C_MUTED);
-        n_wnet = fit1(txt(pw, vx, y, "", F_SMALL, C_INK, vw), vw);
-        y += pitch;
-        txt(pw, 12, y, item_title("net", "wifi_addr"), F_SMALL, C_MUTED);
-        n_wip = fit1(txt(pw, vx, y, "", F_SMALL, C_INK, vw), vw);
-        y += pitch;
-        txt(pw, 12, y, item_title("net", "wifi_mac"), F_SMALL, C_MUTED);
-        n_wmac = fit1(txt(pw, vx, y, "", F_SMALL, C_MUTED, vw), vw);
-        n_note = fit1(txt(p, CX0, CH - (COMPACT ? 20 : 24), "", F_SMALL, C_MUTED, CW), CW);
+        const char *lab[4] = { item_title("net", "wifi_state"), item_title("net", "wifi_net"), item_title("net", "wifi_addr"), item_title("net", "wifi_mac") };
+        const uint32_t tn[4] = { 0, 0, 0, C_MUTED };
+        lv_obj_t *v[4];
+        trx_kvp(p, CX0, y1, CW, 4, lab, tn, v);
+        n_wst = v[0]; n_wnet = v[1]; n_wip = v[2]; n_wmac = v[3];
+        n_note = trx_page_line(p, CX0, CH - (COMPACT ? 20 : 24), CW);
     }
 }
 
@@ -1892,9 +1472,8 @@ static void update_net(void)
 // ---- T139 D4: the settings page (F8) ---------------------------------------------------------------------------------------
 // The boot behaviour (Auto, Last, Menu; T290 D8) and the picture, in one place. Every change is written to boot.cfg at once.
 #define SET_SLOTS HC_SET_SLOTS
-static lv_obj_t *s_box[SET_SLOTS], *s_name[SET_SLOTS], *s_val[SET_SLOTS], *s_help, *s_note;
-static int s_help_top, s_pitch, s_help_y = -1;             // the info text (and the note, in its place) sits under the rows that are shown, not under all slots (T265 P4, T239.6 S9)
-static lv_obj_t *s_mk[SET_SLOTS][4];
+static TrxBoxRow s_row[SET_SLOTS];
+static TrxHelp s_help;                                      // the info text (and the note, in its place) sits under the rows that are shown, not under all slots (T265 P4, T239.6 S9)
 static void fill_snapshot(WebSnapshot *w);
 
 // ---- T148 D7: the page "Cores and ROMs" in the settings (coremaint.cc does the reading and the removing) -----------------------
@@ -1904,16 +1483,19 @@ enum { CMM_OFF = HCM_OFF, CMM_LIST = HCM_LIST, CMM_ASK1 = HCM_ASK1, CMM_ASK2 = H
 #define CM_ROWS_MAX 24
 #define CM_ROWS (cm_rows_n)                    // layout_counts(): what the canvas height holds (22 on 960x540)
 static int cm_rows_n = 1;                      // set by layout_counts() before any view is built
-static lv_obj_t *cm_root, *cm_head, *cm_row[CM_ROWS_MAX], *cm_note, *cm_pos;
-static lv_obj_t *cm_cell[CM_ROWS_MAX][3];       // the cells 1-3 of a tabbed line (host_core_cm.h); cell 0 is cm_row
-#define CM_COL_X(k) (((k) == 1 ? 38 : (k) == 2 ? 52 : 66) * CW / 100)   // where cell k starts, in the room of the page
+static lv_obj_t *cm_root, *cm_head, *cm_note, *cm_pos;
+static TrxCells cm_cells[CM_ROWS_MAX];          // a line's cells (host_core_cm.h): cell 0 the name, 1-3 at their columns (trx_cells_build)
+// where cell k starts, in the room of the page; 480p: the ROMs and saves columns get the room of their longest text ("ROMs 12/14", "saves 123") in pixels,
+// the percentages of the larger modes put "ROMs 0/1" against "saves" there (T299 UX re-review)
+#define CM_COL_X(k) (COMPACT ? 36 * CW / 100 + ((k) == 1 ? 0 : (k) == 2 ? 88 : 162) : ((k) == 1 ? 38 : (k) == 2 ? 52 : 66) * CW / 100)
 
 static uint32_t tone_col(int t);
 static const HcFlowEnv &flow_env_ref(void);
 static void cm_ask(void *, const char *text, int yes, int no) { hostapi_ask(text, yes, no); }
 static void update_settings(void);
 static bool abort_key(void);
-// S10: the scan of Cores and ROMs runs inside the key; the settings page's note (in the info area) says what it is reading and the screen is drawn at every step, ESC ends it.
+// S10: the scan of Cores and ROMs runs inside the key; the settings page's note (in the info area) says what it is reading, while a wizard page is up the key bar
+// does (T299 round 2 item 10); the screen is drawn at every step, ESC ends it.
 static bool cm_progress(void *, const char *what, int done, int total, const char *file)
 {
     static uint32_t t0;
@@ -1926,8 +1508,14 @@ static bool cm_progress(void *, const char *what, int done, int total, const cha
     if (done <= 1 || t - drawn >= 150 || done == total) {      // a frame costs more than a small step: drawn at most every 150 ms (the keys are looked at every step)
         char tx[96];
         snprintf(tx, sizeof(tx), "%s %d of %d (ESC stops): %s", what, done, total, file);
-        hc_ui_note(tx, HCT_HOST);
-        update_settings();
+        if (hc_wiz_is_open()) {                                 // T299 round 2: under the wizard's panel the page's note is hidden or covered: the key bar says what runs
+            update_settings();
+            snprintf(tx, sizeof(tx), "%s %d of %d (ESC stops)", what, done, total);
+            set_foot(foot_label, tx);
+        } else {
+            hc_ui_note(tx, HCT_HOST);
+            update_settings();
+        }
         trx_lv_handler();
         drawn = now_ms();
     }
@@ -1945,37 +1533,43 @@ static const HcCmEnv &cm_env_ref(void)
     return env;
 }
 
-// T294: the setup wizard - an opaque backdrop over the page (not the key bar, which shows the wizard's keys; D17: nothing of the page shows through) and one panel
-// in it: the title "Setup n/N - ...", the step's text with the list's position at its right (the ROM page), the page's list (rows with a selection mark, a pictogram on
+// T294: the setup wizard - one panel in the content area over the live page (T299 D17: rail and header show behind it; not the key bar, which shows the wizard's keys): the title "Setup n/N - ...", the step's text with the list's position at its right (the ROM page), the page's list (rows with a selection mark, a pictogram on
 // the ROM page, two columns), two foot lines and the note. Built in build_start (A_START) before the picture question's card, so the question lies over it. Every page
 // change is one TrxPage on wz_root; a cursor move or a note changes the labels in place.
-#define WZ_RP (COMPACT ? 22 : 26)
-#define WZ_PIC_W 34
-static lv_obj_t *wz_root, *wz_panel, *wz_title, *wz_text, *wz_a[HC_WIZ_ROWS], *wz_b[HC_WIZ_ROWS], *wz_pb[HC_WIZ_ROWS], *wz_pl[HC_WIZ_ROWS], *wz_mk[HC_WIZ_ROWS][4];
-static lv_obj_t *wz_foot1, *wz_foot2, *wz_note, *wz_pos;
-static int wz_w, wz_h;
+static WizPanel wz_o;                                          // T239.6 D19: the panel and its drawing are wizpanel.cc's (the SDK's)
+static WizStyle wz_style(void)
+{
+    return WizStyle{ F_TITLE, COMPACT ? F_SMALL : F_TEXT, F_SMALL, C_PANEL, C_OK, C_INK, C_MUTED, C_HOST, PIC_GREEN, PIC_RED, C_BG, COMPACT ? 22 : 26, 34, MARK_T, MARK_BAR, COMPACT };
+}
+#define wz_root (wz_o.root)
+#define wz_title (wz_o.title)
 
-// T294: a scan of the wizard (the cores' records, the ROM folders) runs inside the key: the panel's note says what it reads, drawn at most every 150 ms; ESC ends it.
-// The core's note is not touched (it holds what the step before did).
+// T299 P6: the coach page - no backdrop: a transparent root over the screen (the live view and its key bar show through), the mark (four strips in the colour
+// of the header's "host" label: the lists' selection is the accent colour, R11), the connector and the small panel. One TrxPage on the coach root per step.
+static CoachObjs co_o;                                          // T239.6 D19: the coach's objects and drawing are coach.cc's, the same as the core app's
+static CoachStyle co_style(void) { return CoachStyle{ F_SMALL, C_PANEL, C_OK, C_INK, C_MUTED, C_WARN, true, false }; }
+
+// T294: a scan of the wizard (the cores' records, the ROM folders) runs inside the key: the key bar says what it reads (a coach step has no panel note, and the panel hides the
+// page's note), drawn at most every 150 ms; ESC ends it. The core's note is not touched (it holds what the step before did).
 static bool wz_progress(void *, const char *what, int done, int total, const char *file)
 {
     static uint32_t drawn;
     uint32_t t = now_ms();
-    if (wz_note && (done <= 1 || t - drawn >= 150 || done == total)) {
+    if (done <= 1 || t - drawn >= 150 || done == total) {
         char tx[120];
-        snprintf(tx, sizeof(tx), "%s %d of %d (ESC stops): %s", what, done, total, file);
-        set_txt(wz_note, tx);
-        set_col(wz_note, tone_col(HCT_HOST));
+        snprintf(tx, sizeof(tx), "%s %d of %d (ESC stops)", what, done, total);
+        set_foot(foot_label, tx);                               // the key bar, for every scan of the wizard: the panel's note lies over the list's last row on a page without foot lines
         trx_lv_handler();
         drawn = now_ms();
     }
     return abort_key();
 }
-// Second review nit 8: hostfs_load says -1 for "no file" and for a read that failed; a file that is there but cannot be read is -2, so page 1 says so
-static int wz_flow_load(char *buf, int cap)
+// Second review nit 8: hostfs_load says -1 for "no file" and for a read that failed; a file that is there but cannot be read is -2, so page 1 says so.
+// T299: every file of the setup (the flows, the tours) by its path
+static int wz_file_load(void *, const char *path, char *buf, int cap)
 {
-    int n = hostfs_load(WZ_FLOW_PATH, buf, cap);
-    return n < 0 && hostfs_exists(WZ_FLOW_PATH) ? -2 : n;
+    int n = hostfs_load(path, buf, cap);
+    return n < 0 && hostfs_exists(path) ? -2 : n;
 }
 static void wz_log(const char *line) { printf("%s\n", line); }
 // D7: a host item the wizard sets; the host's picture reads its stored default again (the item may be [Video] System)
@@ -1992,7 +1586,8 @@ static const HcWizEnv &wiz_env_ref(void)
     static HcWizEnv env;
     env.cm = hostfs_cm();
     env.fo = hostfs_fo();
-    env.flow_load = wz_flow_load;
+    env.load = wz_file_load;
+    env.go = hc_ui_wiz_go;
     env.progress = wz_progress;
     env.log = wz_log;
     env.host_get = hs_item_get;
@@ -2004,63 +1599,59 @@ static const HcWizEnv &wiz_env_ref(void)
 static void build_cm(lv_obj_t *p)
 {
     BSTEP {
-        cm_root = box(p, 0, 0, SW - NAV_W, CH, C_BG, 0);
-        set_hidden(cm_root, true);
-        txt(cm_root, CX0, COMPACT ? 8 : 14, page_title("settings/cores"), F_TITLE, C_INK);
-        cm_pos = txt(cm_root, CX0 + CW - 160, COMPACT ? 18 : 24, "", F_SMALL, C_MUTED, 160);       // "1-16 of 70", right-aligned beside the title
-        line1(cm_pos);
-        lv_obj_set_style_text_align(cm_pos, LV_TEXT_ALIGN_RIGHT, 0);
-        cm_head = fit1(txt(cm_root, CX0, COMPACT ? 38 : 46, "", F_SMALL, C_MUTED, CW), CW);
+        cm_root = trx_page_box(p, 0, 0, SW - NAV_W, CH);
+        trx_lbl_hide(cm_root, true);
+        trx_page_title(cm_root, CX0, COMPACT ? 8 : 14, page_title("settings/cores"));
+        cm_pos = trx_page_pos(cm_root, CX0 + CW - 160, COMPACT ? 18 : 24, 160);       // "1-16 of 70", right-aligned beside the title
+        trx_line1(cm_pos);
+        cm_head = trx_page_line(cm_root, CX0, COMPACT ? 38 : 46, CW);
     }
     for (int i0 = 0; i0 < CM_ROWS; i0 += 4) {
         BSTEP {
             for (int i = i0; i < CM_ROWS && i < i0 + 4; i++) {
-                cm_row[i] = fit1(txt(cm_root, CX0, (COMPACT ? 60 : 70) + i * 20, "", F_SMALL, C_INK, CW), CW);
-                for (int k = 0; k < 3; k++) {
-                    cm_cell[i][k] = fit1(txt(cm_root, CX0 + CM_COL_X(k + 1), (COMPACT ? 60 : 70) + i * 20, "", F_SMALL, C_INK, CW - CM_COL_X(k + 1)), CW - CM_COL_X(k + 1));
-                }
+                const int cols[4] = { 0, CM_COL_X(1), CM_COL_X(2), CM_COL_X(3) };
+                trx_cells_build(&cm_cells[i], cm_root, CX0, (COMPACT ? 60 : 70) + i * 20, CW, cols, 4, F_SMALL, C_INK);
             }
         }
     }
     BSTEP {
-        cm_note = fit1(txt(cm_root, CX0, CH - 26, "", F_SMALL, C_MUTED, CW), CW);
+        cm_note = trx_page_line(cm_root, CX0, CH - 26, CW);
     }
 }
 
 static void cm_update(void)
 {
-    set_hidden(cm_root, nv.cm_mode == CMM_OFF);
+    trx_lbl_hide(cm_root, nv.cm_mode == CMM_OFF);
     if (nv.cm_mode == CMM_OFF) {
-        set_foot(foot_label, hc_foot(HCF_SET));
+        set_foot(foot_label, hc_foot(nv.pw_ask ? HCF_SET_ASK : HCF_SET));     // T305: while the question of Power cycle / Power off stands the bar says its keys
         return;
     }
     hc_cm_clamp_top();
     int hone;
     char h[HC_CM_LINE];
     hc_cm_head(h, sizeof(h), &hone);
-    set_txt(cm_head, h);
-    set_col(cm_head, tone_col(hone));
+    trx_question_line(cm_head, h, tone_col(hone));
     for (int i = 0; i < CM_ROWS; i++) {
         int t = HCT_INK;
         const char *l = hc_cm_line(nv.cm_top + i, &t);
         char cell[HC_CM_LINE];
         const bool tabbed = strchr(l, '\t') != 0;
-        set_txt(cm_row[i], tabbed ? hc_cm_cell(l, 0, cell, sizeof(cell)) : l);
-        set_col(cm_row[i], nv.cm_top + i < hc_cm_lines() ? tone_col(t) : C_INK);
+        trx_cells_set(&cm_cells[i], 0, tabbed ? hc_cm_cell(l, 0, cell, sizeof(cell)) : l);
+        trx_cells_color(&cm_cells[i], 0, nv.cm_top + i < hc_cm_lines() ? tone_col(t) : C_INK);
         for (int k = 0; k < 3; k++) {                   // the other cells, each at its own column (a proportional font does not line up with spaces)
             char c2[HC_CM_LINE];
             const char *c = tabbed ? hc_cm_cell(l, k + 1, c2, sizeof(c2)) : 0;
-            set_txt(cm_cell[i][k], c ? c : "");
-            set_col(cm_cell[i][k], nv.cm_top + i < hc_cm_lines() ? tone_col(t) : C_INK);
+            trx_cells_set(&cm_cells[i], k + 1, c ? c : "");
+            trx_cells_color(&cm_cells[i], k + 1, nv.cm_top + i < hc_cm_lines() ? tone_col(t) : C_INK);
         }
     }
     char pos[24];
     hc_cm_pos(pos, sizeof(pos), nv.cm_top, CM_ROWS);
-    set_txt(cm_pos, pos);
+    trx_lbl_set(cm_pos, pos);
     int mt;
     const char *m = hc_cm_msg(&mt);
-    set_txt(cm_note, nv.cm_mode == CMM_LIST ? m : "");
-    set_col(cm_note, tone_col(mt));
+    trx_lbl_set(cm_note, nv.cm_mode == CMM_LIST ? m : "");
+    trx_lbl_col(cm_note, tone_col(mt));
     set_foot(foot_label, hc_cm_foot());
 }
 
@@ -2069,42 +1660,32 @@ static void cm_update(void)
 // access point list, the manual entry, the last access point, disconnect and forget are its keys (foot_wm). Every change is written to the WiFi store.
 static void build_wm(lv_obj_t *p)
 {
-    int pitch = COMPACT ? 19 : 22, ph = 3 * pitch + (COMPACT ? 12 : 14), y0 = COMPACT ? 62 : 74;
-    int vx = COMPACT ? 126 : 160, vw = CW - vx - 12;
+    int y0 = COMPACT ? 62 : 74, ph = trx_kvp_h(3);
     int sh = COMPACT ? 24 : 26, sp = sh + 3, y2 = y0 + ph + (COMPACT ? 6 : 8);
     int nw = 200, sx = 14 + nw + 10;
     BSTEP {
-        wm_root = box(p, 0, 0, SW - NAV_W, CH, C_BG, 0);
-        set_hidden(wm_root, true);
-        txt(wm_root, CX0, COMPACT ? 8 : 14, page_title("settings/wifi"), F_TITLE, C_INK);
+        wm_root = trx_page_box(p, 0, 0, SW - NAV_W, CH);
+        trx_lbl_hide(wm_root, true);
+        trx_page_title(wm_root, CX0, COMPACT ? 8 : 14, page_title("settings/wifi"));
         sub1(wm_root, "Set here, saved at once. The cores show the WiFi and switch it on and off.", "Set here. The cores show it and switch it on and off.");
-        lv_obj_t *pw = box(wm_root, CX0, y0, CW, ph, C_PANEL, 1);
-        int y = COMPACT ? 6 : 7;
-        txt(pw, 12, y, item_title("settings/wifi", "state"), F_SMALL, C_MUTED);
-        wm_a = fit1(txt(pw, vx, y, "", F_SMALL, C_INK, vw), vw);
-        y += pitch;
-        txt(pw, 12, y, item_title("settings/wifi", "net"), F_SMALL, C_MUTED);
-        wm_b = fit1(txt(pw, vx, y, "", F_SMALL, C_INK, vw), vw);
-        y += pitch;
-        txt(pw, 12, y, item_title("settings/wifi", "addr"), F_SMALL, C_MUTED);
-        wm_c = fit1(txt(pw, vx, y, "", F_SMALL, C_INK, vw), vw);
+        const char *lab[3] = { item_title("settings/wifi", "state"), item_title("settings/wifi", "net"), item_title("settings/wifi", "addr") };
+        lv_obj_t *v[3];
+        trx_kvp(wm_root, CX0, y0, CW, 3, lab, 0, v);
+        wm_a = v[0]; wm_b = v[1]; wm_c = v[2];
     }
     for (int i = 0; i < NS_N; i++) {
         BSTEP {
-            lv_obj_t *b = box(wm_root, CX0, y2 + i * sp, CW, sh, C_PANEL, 1, C_LINE);
-            n_snm[i] = fit1(txt(b, 14, COMPACT ? 2 : 3, hc_wifi_net_set_name(i), F_TEXT, C_INK, nw), nw);
-            n_sval[i] = fit1(txt(b, sx, COMPACT ? 2 : 3, "", F_TEXT, C_INK, CW - sx - 16), CW - sx - 16);
-            marks_build(n_smk[i], b, 0, 0, CW, sh);
+            trx_brow(wm_root, CX0, y2 + i * sp, CW, sh, COMPACT ? 2 : 3, nw, sx, CW - sx - 16, hc_wifi_net_set_name(i), false, &wm_row[i]);
         }
     }
     BSTEP {
-        wm_note = fit1(txt(wm_root, CX0, CH - (COMPACT ? 20 : 24), "", F_SMALL, C_MUTED, CW), CW);
+        wm_note = trx_page_line(wm_root, CX0, CH - (COMPACT ? 20 : 24), CW);
     }
 }
 
 static void wm_update(void)
 {
-    set_hidden(wm_root, !nv.wm_mode);
+    trx_lbl_hide(wm_root, !nv.wm_mode);
     if (!nv.wm_mode) {
         return;
     }
@@ -2114,9 +1695,9 @@ static void wm_update(void)
     put_cell(wm_b, t.b);
     put_cell(wm_c, t.c);
     for (int i = 0; i < NS_N; i++) {
-        put_cell(n_sval[i], t.val[i]);
-        set_col(n_snm[i], t.name_dim[i] ? C_MUTED : C_INK);
-        marks_show(n_smk[i], i == nv.nsel);
+        put_cell(wm_row[i].val, t.val[i]);
+        trx_lbl_col(wm_row[i].name, t.name_dim[i] ? C_MUTED : C_INK);
+        trx_brow_select(&wm_row[i], i == nv.nsel);
     }
     put_cell(wm_note, t.note);
     set_foot(foot_label, foot_wm);
@@ -2126,71 +1707,63 @@ static void wm_update(void)
 // The modes the screen names, one row each (Auto first): name, refresh, and at the end the tags "now" / "native". The same rows, texts, cursor and keys as the core's
 // page (picmodes.cc). Browsing applies nothing; RETURN uses the mode under the cursor and the 8-second question comes up (pq_*).
 #define PM_ROWS (1 + VID_HDMI_COUNT)
-static lv_obj_t *pm_root, *pm_info, *pm_note;
-static lv_obj_t *pm_box[PM_ROWS], *pm_name[PM_ROWS], *pm_hz[PM_ROWS], *pm_tag[PM_ROWS], *pm_mk[PM_ROWS][4];
+static_assert(PM_ROWS <= TRX_PICKPAGE_MAX, "the Picture page component holds a row for Auto and each HDMI mode");
+static TrxPickPage pm;                                 // drawn by the SDK's pick page (app/view/trxpick.h)
+#define pm_root (pm.root)
+#define pm_info (pm.info)
+#define pm_note (pm.note)
+#define pm_box (pm.box)
 
 static void build_pm(lv_obj_t *p)
 {
-    int sh = COMPACT ? 24 : 30, sp = sh + (COMPACT ? 3 : 4), y0 = COMPACT ? 76 : 96;
-    int nw = COMPACT ? 250 : 330, hx = 14 + nw + 10, hw = COMPACT ? 90 : 120, tx = hx + hw + 10;
+    const TrxPickPageGeo g = { CX0, CW, SW - NAV_W, CH, CH - 26 };     // the note stands where the settings rows put theirs
     BSTEP {
-        pm_root = box(p, 0, 0, SW - NAV_W, CH, C_BG, 0);
-        set_hidden(pm_root, true);
-        txt(pm_root, CX0, COMPACT ? 8 : 14, "Settings > Picture", F_TITLE, C_INK);
-        pm_info = txt(pm_root, CX0, COMPACT ? 40 : 48, "", F_SMALL, C_MUTED, CW);
+        trx_pickpage_build_head(&pm, p, g, "Settings > Picture");
     }
     for (int i = 0; i < PM_ROWS; i++) {
         BSTEP {
-            pm_box[i] = box(pm_root, CX0, y0 + i * sp, CW, sh, C_PANEL, 1, C_LINE);
-            pm_name[i] = fit1(txt(pm_box[i], 14, COMPACT ? 2 : 4, "", F_TEXT, C_INK, nw), nw);
-            pm_hz[i] = fit1(txt(pm_box[i], hx, COMPACT ? 2 : 4, "", F_TEXT, C_MUTED, hw), hw);
-            pm_tag[i] = fit1(txt(pm_box[i], tx, COMPACT ? 2 : 4, "", F_TEXT, C_HOST, CW - tx - 16), CW - tx - 16);
-            marks_build(pm_mk[i], pm_box[i], 0, 0, CW, sh);
+            trx_pickpage_build_row(&pm, i, g);
         }
     }
     BSTEP {
-        pm_note = fit1(txt(pm_root, CX0, CH - 26, "", F_SMALL, C_MUTED, CW), CW);      // where the settings rows put theirs
+        trx_pickpage_build_foot(&pm, g);
     }
 }
 
 static void pm_update(void)
 {
-    set_hidden(pm_root, !nv.pm_mode);
+    trx_pickpage_show(&pm, nv.pm_mode);
     if (!nv.pm_mode) {
         return;
     }
     const PicPage &pp = hc_ui_pm();
-    char s[160], hz[24], tag[24];
+    char s[160], hz[24] = "", tag[24] = "";
     picmodes_info(&pp.pm, s, sizeof(s));
-    set_txt(pm_info, s);
+    trx_pickpage_info(&pm, s);
     for (int i = 0; i < PM_ROWS; i++) {
-        set_hidden(pm_box[i], i >= pp.pm.n);
-        if (i >= pp.pm.n) {
-            continue;
+        const bool on = i < pp.pm.n;
+        if (on) {
+            picmodes_refresh_text(&pp.pm, i, hz, sizeof(hz));
+            picmodes_tag_text(&pp.pm, i, tag, sizeof(tag));
         }
-        picmodes_refresh_text(&pp.pm, i, hz, sizeof(hz));
-        picmodes_tag_text(&pp.pm, i, tag, sizeof(tag));
-        set_txt(pm_name[i], pp.pm.row[i].name);
-        set_txt(pm_hz[i], hz);
-        set_txt(pm_tag[i], tag);
-        marks_show(pm_mk[i], i == pp.sel);
+        trx_pickpage_row(&pm, i, on, on ? pp.pm.row[i].name : "", hz, tag, i == pp.sel);
     }
-    set_txt(pm_note, nv.note);
-    set_col(pm_note, note_color());
+    trx_pickpage_note(&pm, nv.note, note_color());
     set_foot(foot_label, hv_state()->pending ? picmodes_confirm_keys() : foot_pm);       // T187 D9: while the question is up the bar says its keys
 }
 
 static void build_settings(void)
 {
     lv_obj_t *p = bview(V_SET);
-    int pitch = COMPACT ? 29 : 34, sh = COMPACT ? 26 : 30, y0 = COMPACT ? 62 : 70;           // up to twelve rows (T163 S4: FTP service, T265 P4: Analogue out, Direct boot off adds two); the pitch below shrinks to what the canvas holds
+    int pitch = COMPACT ? 29 : 34, sh = COMPACT ? 26 : 30, y0 = COMPACT ? 62 : 70;           // up to fourteen rows (T163 S4: FTP service, T265 P4: Analogue out, T305: Power cycle and Power off); the pitch below shrinks to what the canvas holds
     int nw = 290, vx = 330;
     {                                               // S9 (R1, R2): all SET_SLOTS rows and the info area (four lines, the longest text at 480p; the note takes its place) fit the page; the rows give, the page does not scroll
         int help_h = 4 * lv_font_get_line_height(F_SMALL) + 4, avail = CH - 4 - y0 - help_h;
         if (SET_SLOTS * pitch > avail) {
+            const int lh = lv_font_get_line_height(F_TEXT);
             pitch = avail / SET_SLOTS;
-            pitch = pitch < 20 ? 20 : pitch;            // not below the row text; a canvas this small is not a mode the host has
-            sh = pitch - 3;
+            pitch = pitch < lh + 1 ? lh + 1 : pitch;    // a box of the row text's whole line and a gap of 1; a canvas this small is not a mode the host has
+            sh = pitch - 3 < lh ? pitch - 1 : pitch - 3; // the box holds the whole line (descenders too): at 480p (fourteen rows, pitch 19, T305) the gap gives
         }
     }
     if (COMPACT) {                                  // the label column is the width of the longest label (measured, as the File Browser's keys), the value takes the rest
@@ -2205,22 +1778,21 @@ static void build_settings(void)
         vx = 14 + nw + 12;
     }
     BSTEP {
-        txt(p, CX0, COMPACT ? 8 : 14, page_title("settings"), F_TITLE, C_INK);
+        trx_page_title(p, CX0, COMPACT ? 8 : 14, page_title("settings"));
         sub1(p, "Stored on the flash disk (boot.cfg) and saved at once. UP/DOWN select, LEFT/RIGHT or RETURN change.", "Saved at once. UP/DOWN select, LEFT/RIGHT change.");
     }
-    int ty = (sh - lv_font_get_line_height(F_TEXT)) / 2;
+    // The labels sit in the box's content area, inside its 1 px border (LVGL adds the border to a child's position) and the box cuts them at its outer edge:
+    // where the inner height is below the line (480p, fourteen rows, T305) the label starts 1 px up, on the border, and fills the box; otherwise it is placed
+    // as before (720p, 1080p unchanged).
+    const int lh = lv_font_get_line_height(F_TEXT);
+    int ty = sh - 2 < lh ? (sh - 2 - lh) / 2 : (sh - lh) / 2;
     for (int i = 0; i < SET_SLOTS; i++) {
         BSTEP {
-            s_box[i] = box(p, CX0, y0 + i * pitch, CW, sh, C_PANEL, 1, C_LINE);
-            s_name[i] = fit1(txt(s_box[i], 14, ty, "", F_TEXT, C_INK, nw), nw);
-            s_val[i] = fit1(txt(s_box[i], vx, ty, "", F_TEXT, C_INK, CW - vx - 20), CW - vx - 20);
-            marks_build(s_mk[i], s_box[i], 0, 0, CW, sh);
+            trx_brow(p, CX0, y0 + i * pitch, CW, sh, ty, nw, vx, CW - vx - 20, "", true, &s_row[i]);   // the strips first: the labels draw over the frame, so its bottom bar hides no descender (480p "Power cycle")
         }
     }
     BSTEP {
-        s_help_top = y0 + 4; s_pitch = pitch; s_help_y = y0 + SET_SLOTS * pitch + 4;
-        s_help = txt(p, CX0, s_help_y, "", F_SMALL, C_MUTED, CW);
-        s_note = fit1(txt(p, CX0, s_help_y, "", F_SMALL, C_MUTED, CW), CW);      // S9: the note is shown in the info area, in place of the info text
+        trx_help(p, CX0, CW, y0 + 4, pitch, y0 + SET_SLOTS * pitch + 4, &s_help);      // S9: the note is shown in the info area, in place of the info text
     }
     build_cm(p);
     build_wm(p);
@@ -2243,7 +1815,7 @@ static void update_settings(void)
     hc_nav_clamp_ssel(n);
     const char *help = "";
     for (int i = 0; i < SET_SLOTS; i++) {
-        set_hidden(s_box[i], i >= n);
+        trx_lbl_hide(s_row[i].box, i >= n);
         if (i >= n) {
             continue;
         }
@@ -2254,18 +1826,13 @@ static void update_settings(void)
         if (i == nv.ssel) {
             help = row_help;
         }
-        set_txt(s_name[i], name);
-        set_txt(s_val[i], v);
-        marks_show(s_mk[i], i == nv.ssel);
+        trx_lbl_set(s_row[i].name, name);
+        trx_lbl_set(s_row[i].val, v);
+        trx_brow_select(&s_row[i], i == nv.ssel);
     }
-    if (s_help_top + n * s_pitch != s_help_y) {
-        s_help_y = s_help_top + n * s_pitch;
-        lv_obj_set_y(s_help, s_help_y);
-        lv_obj_set_y(s_note, s_help_y);
-    }
-    set_txt(s_help, nv.note[0] ? "" : help);
-    set_txt(s_note, nv.note);
-    set_col(s_note, note_color());
+    trx_help_place(&s_help, n);
+    trx_lbl_set(s_help.help, nv.note[0] ? "" : help);
+    trx_question_line(s_help.note, nv.note, note_color());      // F8 power question, or a message
 }
 
 // The menu canvas (SW x SH, laid out for 540 lines) in the mode that is up: a whole factor only, max(1, active height / 540), centred in the
@@ -2292,14 +1859,13 @@ static void layout_counts(void)
     int e = (CH - 26 - ((COMPACT ? 64 : 74) + ED_PN_H + 12) + 4) / EROW_P;
     erows_n = e < 1 ? 1 : (e > MROWS_MAX ? MROWS_MAX : e);
     if (!COMPACT) {
-        brows_n = (CH - 74 - 30 - 40) / 26;                // T223 R2: the panel ends above the note line; the last row sits inside it
+        brows_n = trx_browse_rows(CH, false);              // T223 R2: the panel ends above the note line; the last row sits inside it
         cm_rows_n = (CH - 26 - 6 - 70 + 2) / 20;
         hc_nav_geometry(mrows_n, brows_n, cm_rows_n, erows_n);
         return;
     }
-    brows_n = (CH - 64 - 30 - 40) / 26;                  // the panel's height (see the browser builder) less its first row's offset
+    brows_n = trx_browse_rows(CH, true);                 // the panel's height less its first row's offset
     cm_rows_n = (CH - 26 - 6 - 60 + 2) / 20;
-    brows_n = brows_n < 1 ? 1 : (brows_n > BROWS_MAX ? BROWS_MAX : brows_n);
     cm_rows_n = cm_rows_n < 1 ? 1 : (cm_rows_n > CM_ROWS_MAX ? CM_ROWS_MAX : cm_rows_n);
     hc_nav_geometry(mrows_n, brows_n, cm_rows_n, erows_n);
 }
@@ -2328,8 +1894,7 @@ static void canvas_apply(const TrxCanvas &c)
     memset(erow, 0, sizeof(erow));
     areas_forget();                                  // T229: an area that is not built again yet has no widgets (its pointers would dangle)
     chips_sig[0] = 0;
-    rk_mode = -1;
-    nav_shown = -1;
+    bw.keys_mode = -1;
     overlay_state_forget();
     build_ui();
     if (!lazy_build) {
@@ -2366,12 +1931,16 @@ static int pic_shown = -1;          // the second the question shows (picture_ti
 
 // T164 Q7 (amended 2026-11-04): the picture question is a box in the middle of the screen: the picture, the seconds left and, after a blank line, its key
 // (T152 D10). It is up as long as a change waits (hv_state()->pending) and goes with the key, the revert or a new question.
-static lv_obj_t *pq_root, *pq_title, *pq_l0, *pq_l1, *pq_key;
-#define PQ_P (COMPACT ? 24 : 28)
+static TrxQBox pq;
+#define pq_root (pq.root)
+#define pq_title (pq.title)
+#define pq_l0 (pq.l0)
+#define pq_l1 (pq.l1)
+#define pq_key (pq.keys)
 static void pq_hide(void)
 {
-    if (pq_root && !lv_obj_has_flag(pq_root, LV_OBJ_FLAG_HIDDEN)) {
-        trx_page_hide(pq_root);
+    if (trx_qbox_up(&pq)) {
+        trx_qbox_hide(&pq);
         trx_lv_handler();
     }
 }
@@ -2382,14 +1951,11 @@ static void pq_update(void)
         return;
     }
     EN(A_START);
-    if (!pq_root) {
+    if (!pq.root) {
         return;
     }
     char now[64], prev[64], body[240], l0[96], l1[96], keys[96];
     const HvState *hs = hv_state();
-    int w = SW - 40 < 560 ? SW - 40 : 560;
-    int h = 58 + 4 * PQ_P + 14;
-    bool fresh = lv_obj_has_flag(pq_root, LV_OBJ_FLAG_HIDDEN);
     picmodes_mode_text(hs->mask, hs->def_sys, hc_picture_hdmi(), now, sizeof(now));
     picmodes_mode_text(hs->mask, hs->def_sys, hs->prev_hdmi, prev, sizeof(prev));
     picmodes_confirm(hv_seconds_left(), now, prev, body, sizeof(body));     // T187 D5: the text both apps show; its lines: the mode, the seconds, a blank, the keys
@@ -2407,18 +1973,7 @@ static void pq_update(void)
         l1[n1] = 0;
     }
     snprintf(keys, sizeof(keys), "%s", p2 && p2[1] == '\n' ? p2 + 2 : "");
-    if (fresh) {
-        TrxPage page(pq_root);
-        lv_obj_set_size(pq_root, w, h);
-        lv_obj_set_pos(pq_root, (SW - w) / 2, (SH - h) / 2);
-        set_txt(pq_title, "Keep this picture?");
-        set_txt(pq_l0, l0);
-        set_txt(pq_l1, l1);
-        set_txt(pq_key, keys);
-    } else {
-        set_txt(pq_l0, l0);
-        set_txt(pq_l1, l1);
-    }
+    trx_qbox_show(&pq, SW, SH, "Keep this picture?", l0, l1, keys);
     trx_lv_handler();
 }
 static bool picture_set(int hdmi, const char *how)
@@ -2490,22 +2045,14 @@ static void picture_tick(void)
 static void go(View v);
 
 // ---- T139 D3: rename an entry ---------------------------------------------------------------------------------------------
-static lv_obj_t *rn_root, *rn_head, *rn_sub, *rn_in, *rn_cur, *rn_msg;
+static TrxEntry rn;                                           // drawn by the SDK's text entry (app/view/trxpick.h)
+#define rn_root (rn.root)
 static char rn_for_path[sizeof(((BootEntry *)0)->path)];      // the entry being renamed, for the service's entry modal
 
 static void build_rename(void)
 {
-    int w = SW - 40 < 700 ? SW - 40 : 700;
     BSTEP {
-        rn_root = box(trx_overlay(), (SW - w) / 2, 150 + (SH - 540) / 2, w, 220, C_PANEL, 3, C_HOST);
-        trx_page_hide(rn_root);
-        rn_head = txt(rn_root, 20, 12, "Rename menu entry", F_TITLE, C_INK, w - 40);
-        rn_sub = fit1(txt(rn_root, 20, 46, "", F_SMALL, C_MUTED, w - 40), w - 40);
-        lv_obj_t *inbox = box(rn_root, 20, 76, w - 40, 40, C_BG, 1, C_LINE);
-        rn_in = fit1(txt(inbox, 10, 10, "", F_TEXT, C_INK, w - 80), w - 80);
-        rn_cur = box(inbox, 10, 7, 2, 24, C_HOST, 0);
-        rn_msg = fit1(txt(rn_root, 20, 128, "", F_SMALL, C_WARN, w - 40), w - 40);
-        line1(txt(rn_root, 20, 168, "RETURN saves    ESC cancels    LEFT/RIGHT HOME END move    INS blank", F_SMALL, C_MUTED, w - 40));
+        trx_entry_build(&rn, true, "RETURN saves    ESC cancels    LEFT/RIGHT HOME END move    INS blank");
     }
 }
 
@@ -2513,26 +2060,17 @@ static void build_rename(void)
 static void rename_set(const HcRenamePage &p)
 {
     EN(A_RENAME);
-    set_txt(rn_head, p.head);
+    trx_entry_head(&rn, p.head, 0, 0);
     hostapi_entry(p.head, rn_for_path, p.typed, "RETURN saves    ESC cancels    LEFT/RIGHT HOME END move    INS blank");
-    set_txt(rn_in, p.typed);
-    char left[LE_MAX + 1];
-    memcpy(left, p.typed, p.cur);
-    left[p.cur] = 0;
-    lv_point_t sz;
-    sz.x = 0;
-    if (p.cur) {
-        lv_text_get_size(&sz, left, F_TEXT, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
-    }
-    lv_obj_set_x(rn_cur, 10 + sz.x);
-    set_txt(rn_msg, p.msg);
+    trx_entry_input(&rn, p.typed, p.cur);
+    trx_entry_msg(&rn, p.msg);
 }
 static void rn_draw(void *, const HcRenamePage &p, bool first)
 {
     if (first) {
         {
             TrxPage page(rn_root);
-            set_txt(rn_sub, p.sub);
+            trx_entry_head(&rn, 0, p.sub, 0);
             snprintf(rn_for_path, sizeof(rn_for_path), "%s", p.sub);
             rename_set(p);
         }
@@ -2554,91 +2092,50 @@ static const HcRenameEnv rename_env = { rn_draw, rn_end, rn_history, 0 };
 // ---- T184: the WiFi flows of the network page ---------------------------------------------------------------------------------
 // Two panels over the screen, both built once: a pick list (the access points, the authentication) and an entry field (SSID, password, the static
 // addresses). Modal like rename_flow: each returns when the person has chosen or cancelled. A password is masked, and its buffer is wiped after use.
-#define WL_MAX 10
-#define WL_APS 32
-static lv_obj_t *wl_root, *wl_title, *wl_sub, *wl_a[WL_MAX], *wl_b[WL_MAX], *wl_c[WL_MAX], *wl_msg, *wl_keys;
-static lv_obj_t *wl_mk[WL_MAX][4];
-// T198: the config overlay - its own panel (two-line rows, a height that follows the row count) under a dimmer that covers the page but not the key bar
-#define OC_MAX HC_CFGOV_ROWS
-#define OC_MIN 5
-static lv_obj_t *oc_root, *oc_panel, *oc_title, *oc_sub, *oc_msg, *oc_a[OC_MAX], *oc_df[OC_MAX], *oc_mk[OC_MAX][4], *oc_pb[OC_MAX], *oc_pl[OC_MAX];       // T271: oc_pb / oc_pl the "Patch" badge, or the reason a patch is greyed
-static int oc_ow;
-static int oc_rp, oc_hdr, oc_ftr, oc_h, oc_ay;           // oc_ay: the name's offset inside its row (centred)
-static int wl_rows;                               // the rows this canvas holds
-static lv_obj_t *we_root, *we_title, *we_sub, *we_in, *we_msg, *we_keys;
+#define WL_MAX TRX_PICK_MAX
+static TrxPickList wl;                                // the access point list, the config overlay and the entry: the SDK's pick list and text entry (app/view/trxpick.h)
+static TrxCfgOv oc;
+static TrxEntry we;
+#define OC_MAX TRX_CFGOV_MAX
+static_assert(HC_CFGOV_ROWS == TRX_CFGOV_MAX, "the overlay holds the rows the config overlay of the core lists");
+#define wl_root (wl.root)
+#define wl_rows (wl.rows)
+#define oc_root (oc.root)
+#define oc_panel (oc.panel)
+#define oc_title (oc.title)
+#define oc_msg (oc.msg)
+#define oc_a (oc.a)
+#define oc_mk (oc.mk)
+#define oc_rp (oc.rp)
+#define oc_ay (oc.ay)
+#define we_root (we.root)
 
 static void build_wifi_panels(void)
 {
-    int w = SW - 40 < 700 ? SW - 40 : 700;
-    int rp = COMPACT ? 22 : 26, hdr = 76, ftr = 54;
-    wl_rows = (SH - 24 - hdr - ftr) / rp;
-    wl_rows = wl_rows > WL_MAX ? WL_MAX : (wl_rows < 3 ? 3 : wl_rows);
-    int h = hdr + wl_rows * rp + ftr;
-    int xb = w - 20 - 250, xc = w - 20 - 90;
-    int yb = hdr + wl_rows * rp + 6;
     BSTEP {
-        wl_root = box(trx_overlay(), (SW - w) / 2, (SH - h) / 2, w, h, C_PANEL, 3, C_HOST);
-        trx_page_hide(wl_root);
-        wl_title = fit1(txt(wl_root, 20, 12, "", F_TITLE, C_INK, w - 40), w - 40);
-        wl_sub = fit1(txt(wl_root, 20, 46, "", F_SMALL, C_MUTED, w - 40), w - 40);
+        trx_pick_build_panel(&wl);
     }
     for (int i = 0; i < WL_MAX; i++) {
         BSTEP {
-            int y = hdr + i * rp;
-            marks_build(wl_mk[i], wl_root, 12, y, w - 24, rp - 2);
-            wl_a[i] = fit1(txt(wl_root, 24, y + (COMPACT ? 2 : 3), "", F_TEXT, C_INK, xb - 36), xb - 36);
-            wl_b[i] = fit1(txt(wl_root, xb, y + (COMPACT ? 3 : 4), "", F_SMALL, C_MUTED, 150), 150);
-            wl_c[i] = fit1(txt(wl_root, xc, y + (COMPACT ? 3 : 4), "", F_SMALL, C_INK, 80), 80);
-            lv_obj_set_style_text_align(wl_c[i], LV_TEXT_ALIGN_RIGHT, 0);
+            trx_pick_build_row(&wl, i);
         }
     }
     BSTEP {
-        wl_msg = fit1(txt(wl_root, 20, yb, "", F_SMALL, C_WARN, w - 40), w - 40);
-        wl_keys = line1(txt(wl_root, 20, yb + 22, "", F_SMALL, C_MUTED, w - 40));
+        trx_pick_build_foot(&wl);
     }
-    // T198: the config overlay. The dimmer comes first (below the panel); it stops above the key bar, which shows the overlay's keys and stays bright.
-    const int ow = SW - 40 < 600 ? SW - 40 : 600;
-    oc_hdr = 76;
-    oc_ftr = 34;
-    oc_rp = (SH - FOOT_H - 24 - oc_hdr - oc_ftr) / OC_MAX;
-    oc_rp = oc_rp > (COMPACT ? 26 : 32) ? (COMPACT ? 26 : 32) : oc_rp;            // one line per row (T198 D16), T209 D2: closer
-    oc_ay = (oc_rp - 2 - lv_font_get_line_height(F_TEXT)) / 2;
-    oc_h = oc_hdr + OC_MIN * oc_rp + oc_ftr;
     BSTEP {
-        oc_root = box(trx_overlay(), 0, 0, SW, SH - FOOT_H, 0x05080e, 0);        // the dimmer is the page's root: one TrxPage shows both
-        lv_obj_set_style_bg_opa(oc_root, 184, 0);                                 // 72 %, as the mock-up's dimmer
-        trx_page_hide(oc_root);
-        oc_panel = box(oc_root, (SW - ow) / 2, (SH - FOOT_H - oc_h) / 2, ow, oc_h, C_PANEL, 3, C_HOST);
-        oc_title = fit1(txt(oc_panel, 20, 12, "", F_TITLE, C_INK, ow - 40), ow - 40);
-        oc_sub = fit1(txt(oc_panel, 20, 46, "", F_SMALL, C_MUTED, ow - 40), ow - 40);
+        trx_cfgov_build_panel(&oc, FOOT_H);           // the dimmer covers the page but not the key bar
     }
     for (int i = 0; i < OC_MAX; i++) {
         BSTEP {
-            int y = oc_hdr + i * oc_rp;
-            marks_build(oc_mk[i], oc_panel, 12, y, ow - 24, oc_rp - 2);
-            oc_a[i] = fit1(txt(oc_panel, 24, y + oc_ay, "", F_TEXT, C_INK, ow - 48 - DEF_W - 8), ow - 48 - DEF_W - 8);
-            oc_df[i] = box(oc_panel, ow - 24 - DEF_W, y + (oc_rp - 2 - 22) / 2, DEF_W, 22, C_HOST, 0);      // the boot menu row's "auto" badge
-            lv_obj_set_style_text_align(txt(oc_df[i], 0, 2, "auto", F_SMALL, C_BG, DEF_W), LV_TEXT_ALIGN_CENTER, 0);
-            set_hidden(oc_df[i], true);
-            oc_pb[i] = box(oc_panel, ow - 24 - DEF_W, y + (oc_rp - 2 - 22) / 2, DEF_W, 22, C_PANEL2, 1, C_HOST);       // T271: a patch row's badge, in the look of the "N configs" badge
-            oc_pl[i] = txt(oc_pb[i], 0, 2, "", F_SMALL, C_HOST, DEF_W);
-            lv_obj_set_style_text_align(oc_pl[i], LV_TEXT_ALIGN_CENTER, 0);
-            set_hidden(oc_pb[i], true);
-            oc_ow = ow;
+            trx_cfgov_build_row(&oc, i);
         }
     }
     BSTEP {
-        oc_msg = fit1(txt(oc_panel, 20, oc_hdr + OC_MIN * oc_rp + 6, "", F_SMALL, C_WARN, ow - 40), ow - 40);
+        trx_cfgov_build_foot(&oc);
     }
     BSTEP {
-        we_root = box(trx_overlay(), (SW - w) / 2, 150 + (SH - 540) / 2, w, 220, C_PANEL, 3, C_HOST);
-        trx_page_hide(we_root);
-        we_title = fit1(txt(we_root, 20, 12, "", F_TITLE, C_INK, w - 40), w - 40);
-        we_sub = fit1(txt(we_root, 20, 46, "", F_SMALL, C_MUTED, w - 40), w - 40);
-        lv_obj_t *inbox = box(we_root, 20, 76, w - 40, 40, C_BG, 1, C_LINE);
-        we_in = fit1(txt(inbox, 10, 10, "", F_TEXT, C_INK, w - 80), w - 80);
-        we_msg = fit1(txt(we_root, 20, 128, "", F_SMALL, C_WARN, w - 40), w - 40);
-        we_keys = line1(txt(we_root, 20, 168, "", F_SMALL, C_MUTED, w - 40));
+        trx_entry_build(&we, false, "");
     }
 }
 
@@ -2647,89 +2144,32 @@ static const HcWifiEnv &wifi_env_ref(void);       // the flows' environment (hos
 static void wl_fill(const HcWifiPick &p)
 {
     EN(A_WIFI);
-    const HcWifiItem *it = p.item;
-    set_txt(wl_title, p.title);
-    set_txt(wl_sub, p.sub);
-    set_col(wl_sub, tone_col(p.subtone));
-    for (int i = 0; i < WL_MAX; i++) {
-        int k = p.first + i;
-        bool on = i < wl_rows && k < p.n;
-        set_hidden(wl_a[i], !on);
-        set_hidden(wl_b[i], !on);
-        set_hidden(wl_c[i], !on);
-        marks_show(wl_mk[i], on && k == p.sel);
-        if (on) {
-            set_txt(wl_a[i], it[k].a);
-            set_txt(wl_b[i], it[k].b);
-            set_txt(wl_c[i], it[k].c);
-            set_col(wl_c[i], tone_col(it[k].ctone));
-        }
+    TrxPickItem it[HCW_PICK_MAX];
+    const int n = p.n < HCW_PICK_MAX ? p.n : HCW_PICK_MAX;
+    for (int i = 0; i < n; i++) {
+        it[i].a = p.item[i].a;
+        it[i].b = p.item[i].b;
+        it[i].c = p.item[i].c;
+        it[i].ccol = tone_col(p.item[i].ctone);
     }
-    set_txt(wl_msg, p.msg);
-    set_col(wl_msg, tone_col(p.msgtone));
-    set_txt(wl_keys, p.keys);
+    const TrxPickFill f = { p.title, p.sub, tone_col(p.subtone), it, n, p.sel, p.first, p.msg, tone_col(p.msgtone), p.keys };
+    trx_pick_fill(&wl, f);
 }
 
-// T198: the config overlay's page. Rows: one line (the name), the "default" badge right; the panel is as high as its rows (OC_MIN..OC_MAX).
+// T198: the config overlay's page. Rows: one line (the name), the "default" badge right; the panel is as high as its rows.
 static void oc_fill(const HcWifiPick &p)
 {
     EN(A_WIFI);
-    const int rows = p.n < OC_MIN ? OC_MIN : (p.n > OC_MAX ? OC_MAX : p.n);
-    const int h = oc_hdr + rows * oc_rp + oc_ftr;
-    if (h != oc_h) {
-        oc_h = h;
-        lv_obj_set_height(oc_panel, h);
-        lv_obj_set_y(oc_panel, (SH - FOOT_H - h) / 2);
-        lv_obj_set_y(oc_msg, oc_hdr + rows * oc_rp + 6);
+    TrxCfgItem it[OC_MAX];
+    const int n = p.n < OC_MAX ? p.n : OC_MAX;
+    for (int i = 0; i < n; i++) {
+        it[i].name = p.item[i].a;
+        it[i].autob = p.item[i].c[0] != 0;
+        it[i].patch = p.item[i].patch;
+        it[i].patch_text = p.item[i].b;
     }
-    {
-        // the title is "<entry name> - start with": a name that does not fit is cut with "..." in front of the suffix, the suffix stays
-        char t[sizeof(p.title)];
-        snprintf(t, sizeof(t), "%s", p.title);
-        const char *suf = strstr(p.title, " - start with");
-        const lv_font_t *f = lv_obj_get_style_text_font(oc_title, LV_PART_MAIN);
-        const int room = (int)(intptr_t)lv_obj_get_user_data(oc_title) - 4;
-        char *dots = t + (suf ? suf - p.title : (int)strlen(t));
-        for (;;) {
-            lv_point_t sz;
-            lv_text_get_size(&sz, t, f, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
-            if (sz.x <= room || dots - t <= 1) {
-                break;
-            }
-            dots--;                                                         // drop one more character of the name (UTF-8 continuation bytes with it)
-            while (dots > t + 1 && ((unsigned char)*dots & 0xC0) == 0x80) {
-                dots--;
-            }
-            snprintf(dots, sizeof(t) - (size_t)(dots - t), "...%s", suf ? suf : "");
-        }
-        set_txt(oc_title, t);
-    }
-    set_txt(oc_sub, p.sub);
-    set_col(oc_sub, tone_col(p.subtone));
-    for (int i = 0; i < OC_MAX; i++) {
-        const bool on = i < p.n;
-        set_hidden(oc_a[i], !on);
-        marks_show(oc_mk[i], on && i == p.sel);
-        set_hidden(oc_df[i], !(on && p.item[i].c[0]));
-        set_hidden(oc_pb[i], !(on && p.item[i].patch));
-        if (on) {
-            set_txt(oc_a[i], p.item[i].a);
-            const bool grey = p.item[i].patch == 2;                         // T271: a greyed patch (its firmware is another one now) shows its reason where the badge is
-            set_col(oc_a[i], grey ? C_MUTED : C_INK);
-            if (p.item[i].patch) {
-                const int bw = grey ? (COMPACT ? 190 : 214) : DEF_W;
-                lv_obj_set_width(oc_pb[i], bw);
-                lv_obj_set_x(oc_pb[i], oc_ow - 24 - bw);
-                lv_obj_set_style_border_color(oc_pb[i], lv_color_hex(grey ? C_WARN : C_HOST), 0);
-                lv_obj_set_width(oc_pl[i], bw);
-                set_col(oc_pl[i], grey ? C_WARN : C_HOST);
-                set_txt(oc_pl[i], p.item[i].b);
-            }
-            lv_obj_set_x(oc_df[i], oc_ow - 24 - DEF_W - (p.item[i].patch ? DEF_W + 6 : 0));
-        }
-    }
-    set_txt(oc_msg, p.msg);
-    set_col(oc_msg, tone_col(p.msgtone));
+    const TrxCfgFill f = { p.title, p.sub, tone_col(p.subtone), it, n, p.sel, p.msg, tone_col(p.msgtone) };
+    trx_cfgov_fill(&oc, f);
     set_foot(foot_label, p.keys);                          // one key line: the screen's, as the mock-up
 }
 
@@ -2763,8 +2203,8 @@ static void we_draw(const HcWifiEntry &e)
 {
     EN(A_WIFI);
     hostapi_entry(e.title, e.sub, e.shown, e.keys);
-    set_txt(we_in, e.row);
-    set_txt(we_msg, e.msg);
+    trx_entry_input(&we, e.row, -1);
+    trx_entry_msg(&we, e.msg);
 }
 
 static int wifi_entry_vis(void)
@@ -2778,108 +2218,37 @@ static int wifi_entry_vis(void)
 // ---- layer proof (colour screen), built when first used ---------------------------------------------------------
 static void buffer_report(void);
 static void buffers_mode(bool single);
+static TrxColorTest ctest;
 static void build_colors(void)
 {
-    static const uint32_t sw[] = { 0x000000, 0x070a12, 0x0d1220, 0x111827, 0x273047, 0x404040, 0x808080, 0xc0c0c0, 0xffffff,
-                                   0xff0000, 0x00ff00, 0x0000ff, 0x800000, 0x008000, 0x000080, 0x8376ff, 0x6de7ff, 0xff7a72, 0xffc15a };
-    BSTEP {
-        vwin[V_COLORS] = box(vhold ? vhold : scr, 0, 0, SW, SH, C_BG, 0);
-        set_hidden(vwin[V_COLORS], true);
-    }
-    lv_obj_t *p = vwin[V_COLORS];
-    for (int i0 = 0; i0 < (int)(sizeof(sw) / sizeof(sw[0])); i0 += 5) {
+    for (int i = 0; i < TRX_COLORTEST_STEPS; i++) {
         BSTEP {
-            for (int i = i0; i < (int)(sizeof(sw) / sizeof(sw[0])) && i < i0 + 5; i++) {
-                int cols = COMPACT ? 4 : 5, pitch = COMPACT ? 150 : 180, bw = COMPACT ? 134 : 160, bh = COMPACT ? 62 : 90, py = COMPACT ? 76 : 110;
-                int x = 20 + (i % cols) * pitch, y = (COMPACT ? 48 : 60) + (i / cols) * py;
-                box(p, x, y, bw, bh, sw[i], 0);
-                char t[16];
-                snprintf(t, sizeof(t), "%06x", (unsigned)sw[i]);
-                txt(p, x, y + bh + 2, t, F_SMALL, C_INK);
-            }
+            trx_colortest_build(&ctest, vhold ? vhold : scr, i, HC_COLORS_TEXT);
+            vwin[V_COLORS] = ctest.screen;
         }
-    }
-    BSTEP {
-        lv_obj_t *ct = txt(p, 20, 12, HC_COLORS_TEXT, F_TEXT, C_INK, COMPACT ? SW - 40 : 0);
-        if (COMPACT) {
-            line1(ct);
-        }
-        c_pat = box(p, 0, 0, SW, SH, 0x000000, 0);
-        set_hidden(c_pat, true);
     }
 }
 
 static void update_colors(void)
 {
     EN(A_COLORS);
-    if (!nv.cpat) {
-        set_hidden(c_pat, true);
-        return;
-    }
-    lv_obj_clean(c_pat);
-    static const uint32_t col[] = { 0xff0000, 0x00ff00, 0x0000ff, 0x000000 };
-    static const char names[] = "rgbk";
-    const char *f = strchr(names, nv.cpat);
-    if (f) {
-        lv_obj_set_style_bg_color(c_pat, lv_color_hex(col[f - names]), 0);
-    } else {
-        lv_obj_set_style_bg_color(c_pat, lv_color_hex(0x000000), 0);
-        if (nv.cpat == 'v') {
-            for (int x = 0; x < SW; x += 2) box(c_pat, x, 0, 1, SH, 0xff0000, 0);
-        } else if (nv.cpat == 'h') {
-            for (int y = 0; y < SH; y += 2) box(c_pat, 0, y, SW, 1, 0xff0000, 0);
-        }
-    }
-    set_hidden(c_pat, false);
+    trx_colortest_pattern(&ctest, nv.cpat);
 }
 
 // ---- shell and switching ------------------------------------------------------------------------------------------------
 static void build_ui(void)
 {
-    lv_obj_t *top = box(scr, 0, 0, SW, TOP_H, C_PANEL, 0);
-    box(top, 0, TOP_H - 1, SW, 1, C_LINE);
-    txt(top, COMPACT ? 10 : 14, COMPACT ? 3 : 6, "TRX64", F_TITLE, C_INK);
-    int brand_x = 100;                                                     // compact: "host" follows the measured word with a gap, at any canvas width
-    if (COMPACT) {
-        lv_point_t bsz;
-        lv_text_get_size(&bsz, "TRX64", F_TITLE, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
-        brand_x = 10 + bsz.x + 6;
+    trx_shell_forget();                             // the screen was cleaned: the frame is built again
+    memset(chips_sig, 0, sizeof(chips_sig));
+    {
+        char sig[64];
+        hc_chips_sig(sig, sizeof(sig));
+        strcpy(chips_sig, sig);
     }
-    txt(top, brand_x, COMPACT ? 7 : 10, "host", F_TEXT, C_OK);
-    chips_box = lv_obj_create(top);                // transparent holder for the chips, 300 wide at the right
-    lv_obj_set_flag(chips_box, LV_OBJ_FLAG_SCROLLABLE, false);
-    lv_obj_set_pos(chips_box, SW - CHIPS_W - 10, 0);
-    lv_obj_set_size(chips_box, CHIPS_W, TOP_H - 1);
-    lv_obj_set_style_pad_all(chips_box, 0, 0);
-    lv_obj_set_style_border_width(chips_box, 0, 0);
-    lv_obj_set_style_radius(chips_box, 0, 0);
-    lv_obj_set_style_bg_opa(chips_box, LV_OPA_TRANSP, 0);
-    chips_sig[0] = 0;
-    update_chips();
-
-    lv_obj_t *nav = box(scr, 0, TOP_H, NAV_W, SH - TOP_H - FOOT_H, C_PANEL, 0);
-    box(nav, NAV_W - 1, 0, 1, SH - TOP_H - FOOT_H, C_LINE);
-    for (int i = 0; i < NAV_N; i++) {
-        nav_box[i] = box(nav, 0, 14 + i * 42, NAV_W - 1, 38, C_PANEL, 0);
-        nav_acc[i] = box(nav_box[i], 0, 0, 3, 38, C_HOST, 0);
-        set_hidden(nav_acc[i], true);
-        lv_obj_t *k = box(nav_box[i], COMPACT ? 8 : 14, 8, COMPACT ? 28 : 30, 22, C_PANEL, 1);
-        txt(k, 4, 2, hc_nav_key(i), F_SMALL, C_MUTED);
-        lv_obj_t *nl = txt(nav_box[i], COMPACT ? 42 : 54, COMPACT ? 10 : 8, nav_title(i), COMPACT ? F_SMALL : F_TEXT, C_MUTED, COMPACT ? NAV_W - 42 - 2 : 0);
-        if (COMPACT) {
-            line1(nl);                              // one line: the name is cut with dots before it wraps into the entry below
-        }
-    }
-    lv_obj_t *foot = box(scr, 0, SH - FOOT_H, SW, FOOT_H, C_PANEL, 0);
-    box(foot, 0, 0, SW, 1, C_LINE);
-    if (COMPACT) {                                  // two lines: the keys of a page are not cut to fit 640 pixels
-        foot_label = txt(foot, 10, 4, "", F_SMALL, C_MUTED, SW - 20);
-        lv_label_set_long_mode(foot_label, LV_LABEL_LONG_MODE_WRAP);
-        lv_obj_set_height(foot_label, 2 * lv_font_get_line_height(F_SMALL));
-    } else {
-        foot_label = fit1(txt(foot, 14, 6, "", F_SMALL, C_MUTED, SW - 28), SW - 28);
-        lv_label_set_long_mode(foot_label, LV_LABEL_LONG_MODE_DOTS);
-    }
+    chips_read();
+    host_frame();
+    chips_box = trx_host_chips_box();
+    foot_label = trx_host_foot_label();
 
     vhold = lv_obj_create(scr);
     lv_obj_remove_style_all(vhold);
@@ -2898,15 +2267,7 @@ static void build_ui(void)
 
 static void update_nav(void)
 {
-    int &shown = nav_shown;                         // only the two entries that change are restyled
-    for (int i = 0; i < NAV_N; i++) {
-        bool cur = (int)nv.view == i;
-        if (cur != (shown == i) || shown < 0) {
-            lv_obj_set_style_bg_color(nav_box[i], lv_color_hex(cur ? C_HOSTSOFT : C_PANEL), 0);
-            set_hidden(nav_acc[i], !cur);
-        }
-    }
-    shown = (int)nv.view;
+    host_frame();                                   // only the two entries that change are restyled, the chips redrawn when they differ
 }
 
 // Brings the current view's widgets up to date (changes only what differs).
@@ -2939,7 +2300,7 @@ static void show_view(View v)
     default: break;
     }
     for (int i = 0; i < 6; i++) {
-        set_hidden(vwin[i], i != (int)v);
+        trx_lbl_hide(vwin[i], i != (int)v);
     }
     update_nav();
     if (v != V_COLORS && v != V_BROWSE) {
@@ -3020,16 +2381,20 @@ static const char *step_name_full[STEPS] = { "Checking the firmware image...", "
                                              "Core ready in the flash drive", "Handing over...", "Restarting..." };
 static bool st_full;
 static int st_step, st_pct;
-static lv_obj_t *cf_root, *cf_title, *cf_text, *cf_hint;     // T115: the confirm panel of a full firmware
+static TrxConfirm cf;     // T115: the confirm panel of a full firmware
+#define cf_root (cf.root)
+#define cf_title (cf.title)
+#define cf_text (cf.text)
+#define cf_hint (cf.hint)
 // T111: the pages of the format (warning and name, last chance, progress, result): one resident panel, red while it asks, on the top layer
 #define FM_LINES 8
-// fm_root is the scrim: the whole content area in the page's solid background (the view behind and its note do not show, D11); fm_box is the page,
-// sized to its lines and centred in it. A page change is one TrxPage on fm_root. The page's keys are the footer's text while it is up (fm_draw).
-static lv_obj_t *fm_root, *fm_box, *fm_title, *fm_l[FM_LINES], *fm_pctl, *fm_inbox, *fm_in, *fm_msg, *fm_bar, *fm_key;
+// fm.root is the scrim: the whole content area in the page's solid background (the view behind and its note do not show, D11); fm.box is the page,
+// sized to its lines and centred in it. A page change is one TrxPage on fm.root. The page's keys are the footer's text while it is up (fm_draw).
+static TrxFlowPage fm;                // the SDK's flow page (trx_flow_*): fm.root is the scrim, fm.box the page
 static char fm_foot_saved[200];       // the footer the page covers (its key line takes the place: one place for keys)
 #define FM_W (COMPACT ? SW - NAV_W - 20 : 740)          // the page is as wide as the content column less 10 a side on the compact canvas
 #define FM_P (COMPACT ? 24 : 28)                          // the pitch of its lines
-static lv_obj_t *st_root, *st_text, *st_pctl, *st_hint, *st_err, *st_title, *st_bar;      // T297 D12: one line of text, one bar over the whole start
+static TrxStartPanel st;      // T297 D12: one line of text, one bar over the whole start; drawn by the SDK's start panel (T239.6 row 21)
 static DrawGate st_gate;
 static uint32_t st_first_draw_ms;
 static char st_msg[72], st_shown_msg[72];     // T297 D6/D12: the line of text while a step runs (the message of progress()); empty: the step's own words
@@ -3039,163 +2404,410 @@ static void build_start(void)
 {
     int w = 600;
     BSTEP {
-        st_root = box(trx_overlay(), (SW - 600) / 2, 130 + (SH - 540) / 2, 600, 190, C_PANEL, 1);
-        trx_page_hide(st_root);
-        st_title = txt(st_root, 20, 14, "", F_TITLE, C_INK, w - 40);
+        trx_start_build(&st, 0);
     }
     BSTEP {
-        st_text = txt(st_root, 20, 66, "", F_TEXT, C_INK, w - 110);
-        st_pctl = txt(st_root, w - 80, 66, "", F_TEXT, C_MUTED);
-        st_bar = trx_pbar(st_root, 20, 104, w - 40, 6, C_PANEL2, C_HOST);
-        st_hint = txt(st_root, 20, 126, "", F_SMALL, C_MUTED, w - 40);
-        st_err = txt(st_root, 20, 146, "", F_SMALL, C_BAD, w - 40);
+        trx_start_build(&st, 1);
     }
     BSTEP {
-        cf_root = box(trx_overlay(), (SW - 600) / 2, 150 + (SH - 540) / 2, 600, 200, C_PANEL, 1, C_HOST);
-        trx_page_hide(cf_root);
-        cf_title = txt(cf_root, 20, 14, "", F_TITLE, C_INK, w - 40);
-        cf_text = txt(cf_root, 20, 60, "", F_TEXT, C_INK, w - 40);
-        cf_hint = txt(cf_root, 20, 160, "RETURN starts    any other key cancels", F_SMALL, C_MUTED, w - 40);
+        trx_confirm_build(&cf, trx_overlay(), (SW - w) / 2, 150 + (SH - 540) / 2, w, 200, "RETURN starts    any other key cancels");
     }
-    wz_w = SW - 40 < 780 ? SW - 40 : 780;
-    wz_h = SH - FOOT_H - 20;
+    const int wz_w = SW - NAV_W - 20 < 780 ? SW - NAV_W - 20 : 780;     // T299 D17: the panel lies in the content area: rail, header and key bar stay visible
+    const int wz_h = SH - TOP_H - FOOT_H - 12;
     BSTEP {
-        wz_root = box(trx_overlay(), 0, 0, SW, SH - FOOT_H, 0x05080e, 0);        // the backdrop is the page's root: one TrxPage shows both
-        lv_obj_set_style_bg_opa(wz_root, LV_OPA_COVER, 0);
-        trx_page_hide(wz_root);
-        wz_panel = box(wz_root, (SW - wz_w) / 2, 10, wz_w, wz_h, C_PANEL, 3, C_HOST);
-        wz_title = fit1(txt(wz_panel, 20, 10, "", F_TITLE, C_INK, wz_w - 40), wz_w - 40);
-        wz_text = txt(wz_panel, 20, 48, "", COMPACT ? F_SMALL : F_TEXT, C_INK, wz_w - 40);       // the step's lines; a line longer than the panel wraps
-        wz_pos = txt(wz_panel, wz_w - 20 - 140, 48 + (COMPACT ? 0 : 2), "", F_SMALL, C_MUTED, 140);   // D15: "1-11 of 17", right-aligned on the text's first line
-        lv_obj_set_style_text_align(wz_pos, LV_TEXT_ALIGN_RIGHT, 0);
+        wizpanel_build(&wz_o, trx_overlay(), SW, SH - FOOT_H, NAV_W + (SW - NAV_W - wz_w) / 2, TOP_H + 6, wz_w, wz_h, wz_style());
     }
-    for (int i = 0; i < HC_WIZ_ROWS; i++) {
+    static_assert(HC_WIZ_ROWS == WIZP_ROWS, "the panel holds the rows the wizard's page view gives (wz_fill reads them all)");
+    for (int i = 0; i < WIZP_ROWS; i++) {
         BSTEP {
-            marks_build(wz_mk[i], wz_panel, 12, 0, wz_w - 24, WZ_RP - 2);
-            wz_pb[i] = box(wz_panel, 24, 0, WZ_PIC_W, WZ_RP - 8, PIC_GREEN, 0);
-            wz_pl[i] = txt(wz_pb[i], 0, COMPACT ? 0 : 1, "", F_SMALL, C_BG, WZ_PIC_W);
-            lv_obj_set_style_text_align(wz_pl[i], LV_TEXT_ALIGN_CENTER, 0);
-            set_hidden(wz_pb[i], true);
-            wz_a[i] = fit1(txt(wz_panel, 24, 0, "", F_SMALL, C_INK, wz_w - 48), wz_w - 48);
-            wz_b[i] = fit1(txt(wz_panel, wz_w / 2, 0, "", F_SMALL, C_MUTED, wz_w / 2 - 24), wz_w / 2 - 24);
-            set_hidden(wz_a[i], true);
-            set_hidden(wz_b[i], true);
+            wizpanel_build_row(&wz_o, i, wz_style());
         }
     }
     BSTEP {
-        wz_foot1 = txt(wz_panel, 20, wz_h - 92, "", F_SMALL, C_MUTED, wz_w - 40);                // two lines at most: the missing files of a core
-        lv_obj_set_height(wz_foot1, 2 * lv_font_get_line_height(F_SMALL));                       // review S4: a third line is cut with "...", never drawn over foot2
-        wz_foot2 = fit1(txt(wz_panel, 20, wz_h - 54, "", F_SMALL, C_MUTED, wz_w - 40), wz_w - 40);
-        wz_note = fit1(txt(wz_panel, 20, wz_h - 30, "", F_SMALL, C_MUTED, wz_w - 40), wz_w - 40);
+        wizpanel_build_foot(&wz_o, wz_style());
     }
     BSTEP {
-        int qw = 560 < SW - 40 ? 560 : SW - 40;
-        pq_root = box(trx_overlay(), (SW - qw) / 2, 150, qw, 58 + 4 * PQ_P + 14, C_PANEL, 3, C_HOST);
-        trx_page_hide(pq_root);
-        pq_title = fit1(txt(pq_root, 20, 12, "", F_TITLE, C_INK, qw - 40), qw - 40);
-        pq_l0 = fit1(txt(pq_root, 20, 58, "", F_TEXT, C_INK, qw - 40), qw - 40);
-        pq_l1 = fit1(txt(pq_root, 20, 58 + PQ_P, "", F_TEXT, C_MUTED, qw - 40), qw - 40);
-        pq_key = fit1(txt(pq_root, 20, 58 + 3 * PQ_P, "", F_TEXT, C_HOST, qw - 40), qw - 40);
+        coach_build(&co_o, trx_overlay(), SW, SH, co_style());
     }
-    int fw = FM_W;
     BSTEP {
-        fm_root = box(trx_overlay(), NAV_W, TOP_H, SW - NAV_W, CH, C_BG, 0, 0);
-        trx_page_hide(fm_root);
-        fm_box = box(fm_root, (SW - NAV_W - fw) / 2, 20, fw, COMPACT ? CH - 20 : 440, C_PANEL, 3, C_BAD);
-        fm_title = fit1(txt(fm_box, 20, 12, "", F_TITLE, C_INK, fw - 40), fw - 40);
+        trx_qbox_build(&pq, SW);
     }
-    for (int i = 0; i < FM_LINES; i++) {
+    BSTEP {
+        trx_flow_build(&fm, NAV_W, TOP_H, SW - NAV_W, CH, FM_W, FM_P, COMPACT ? CH - 20 : 440);
+    }
+    for (int i = 0; i < TRX_FLOW_LINES; i++) {
         BSTEP {
-            fm_l[i] = fit1(txt(fm_box, 20, 58 + i * FM_P, "", F_TEXT, C_INK, fw - 40), fw - 40);
+            trx_flow_build_line(&fm, i);
         }
     }
     BSTEP {
-        fm_pctl = txt(fm_box, fw - 140, 58, "", F_TEXT, C_INK, 120);
-        lv_obj_set_style_text_align(fm_pctl, LV_TEXT_ALIGN_RIGHT, 0);
-        fm_inbox = box(fm_box, 20, 236, fw - 40, 34, C_BG, 1, C_LINE);
-        fm_in = fit1(txt(fm_inbox, 10, 6, "", F_TEXT, C_INK, fw - 60), fw - 60);
-        fm_msg = fit1(txt(fm_box, 20, 282, "", F_TEXT, C_WARN, fw - 40), fw - 40);
-        fm_bar = trx_pbar(fm_box, 20, 330, fw - 40, 10, C_PANEL2, C_HOST);
-        fm_key = fit1(txt(fm_box, 20, 380, "", F_TEXT, C_HOST, fw - 40), fw - 40);   // T152 D10: the page's keys, one blank line under what the page says
+        trx_flow_build_rest(&fm);
     }
 }
 
-// Review S4: about how many characters of F_SMALL the two lines of foot1 hold - the width of the label over the width of a typical foot text, with one name's
-// room left for the word wrap. The core cuts what it lists to it (hc_wiz_view), so the label's clip at two lines cuts nothing it names.
-static int wz_foot_chars(void)
+static int co_rows(TRect *r, const char **name, int max, int *sel);
+
+// T299 round 2: the panel ends where a row of the page behind ends: the row its lower edge would cut is covered whole (a sliver of a row under the frame reads as a drawing error).
+// `bottom` and the result are screen y; the panel never grows into the key bar.
+static int wz_snap_bottom(int bottom)
 {
-    static const char sample[] = "Kernal: kernal-901486-07.bin, basic-4-c000.bin or ";
-    lv_point_t sz;
-    lv_text_get_size(&sz, sample, F_SMALL, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
-    const int per_line = sz.x > 0 ? (wz_w - 40) * (int)(sizeof(sample) - 1) / sz.x : 80;
-    return 2 * per_line - 24;
+    TRect r[24];
+    const char *nm[24];
+    int sel;
+    lv_obj_update_layout(lv_screen_active());
+    const int n = co_rows(r, nm, 24, &sel), limit = SH - FOOT_H;
+    for (int pass = 0; pass < 2; pass++) {
+        for (int i = 0; i < n; i++) {
+            if (r[i].y < bottom && r[i].y + r[i].h > bottom) {
+                bottom = r[i].y + r[i].h;
+            }
+        }
+    }
+    return bottom > limit ? limit : bottom;
 }
 
 // The wizard's page from the core's view (host_core_wiz.h). `v` holds the view asked with every row; the list's window is asked again once the text's height is known.
 static void wz_fill(HcWizView *v)
 {
-    set_txt(wz_title, v->title);
-    int tw = wz_w - 40;
-    if (v->counted) {                                         // D15: the text gives way to the list's position (its widest form for this list)
-        char w[32];
-        snprintf(w, sizeof(w), "%d-%d of %d", v->total, v->total, v->total);
-        lv_point_t sz;
-        lv_text_get_size(&sz, w, F_SMALL, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
-        tw -= sz.x + 16;
+    const WizStyle st = wz_style();
+    const int top = wizpanel_head(&wz_o, st, v->title, v->text, v->counted, v->total);
+    int rows = wizpanel_rows_fit(&wz_o, st, top, true);
+    hc_wiz_view(v, rows, wizpanel_foot_chars(&wz_o, st));
+    if (!v->foot1[0] && !v->foot2[0] && !v->note[0] && !v->counted) {   // a page without foot lines keeps no room for them (D17: the panel lies in the content area, 480p is short)
+        const int more = wizpanel_rows_fit(&wz_o, st, top, false);
+        if (more > rows) {
+            rows = more;
+            hc_wiz_view(v, rows, wizpanel_foot_chars(&wz_o, st));
+        }
     }
-    if (lv_obj_get_style_width(wz_text, LV_PART_MAIN) != tw) {
-        lv_obj_set_width(wz_text, tw);
-    }
-    set_txt(wz_text, v->text);
-    lv_obj_update_layout(wz_text);
-    const int top = lv_obj_get_y(wz_text) + lv_obj_get_height(wz_text) + 12;
-    int rows = (wz_h - 100 - top) / WZ_RP;
-    rows = rows < 1 ? 1 : rows > HC_WIZ_ROWS ? HC_WIZ_ROWS : rows;
-    hc_wiz_view(v, rows, wz_foot_chars());
-    bool pics = false;
-    for (int i = 0; i < v->nrows; i++) {
-        pics = pics || v->row[i].pic != HCW_PIC_NONE;
-    }
-    const int xa = pics ? 24 + WZ_PIC_W + 10 : 24, xb = wz_w * (v->split > 0 ? v->split : 52) / 100;
-    for (int i = 0; i < HC_WIZ_ROWS; i++) {
+    WizRowV rv[WIZP_ROWS];
+    for (int i = 0; i < WIZP_ROWS; i++) {
         const HcWizRow &r = v->row[i];
-        const bool on = i < v->nrows && r.a[0];
-        const int y = top + i * WZ_RP;
-        set_hidden(wz_a[i], !on);
-        set_hidden(wz_b[i], !(on && r.b[0]));
-        set_hidden(wz_pb[i], !(on && r.pic != HCW_PIC_NONE));
-        marks_show(wz_mk[i], on && r.sel);
-        if (!on) {
-            continue;
-        }
-        for (int k = 0; k < 4; k++) {
-            lv_obj_set_y(wz_mk[i][k], y + (k == 1 ? WZ_RP - 2 - MARK_T : 0));
-        }
-        lv_obj_set_pos(wz_a[i], xa, y + 3);
-        lv_obj_set_width(wz_a[i], (r.b[0] ? xb - 8 : wz_w - 24) - xa);
-        lv_obj_set_user_data(wz_a[i], (void *)(intptr_t)((r.b[0] ? xb - 8 : wz_w - 24) - xa));
-        set_txt(wz_a[i], r.a);
-        set_col(wz_a[i], tone_col(r.tone));
-        if (r.b[0]) {
-            lv_obj_set_pos(wz_b[i], xb, y + 3);
-            lv_obj_set_width(wz_b[i], wz_w - 24 - xb);
-            lv_obj_set_user_data(wz_b[i], (void *)(intptr_t)(wz_w - 24 - xb));
-            set_txt(wz_b[i], r.b);
-            set_col(wz_b[i], tone_col(r.tone_b != HCT_NONE ? r.tone_b : HCT_MUTED));
-        }
-        if (r.pic != HCW_PIC_NONE) {
-            lv_obj_set_y(wz_pb[i], y + 3);
-            lv_obj_set_style_bg_color(wz_pb[i], lv_color_hex(r.pic == HCW_PIC_OK ? PIC_GREEN : PIC_RED), 0);   // D5: green and red, the boot menu's pictogram pair (T209 D10)
-            set_txt(wz_pl[i], r.pic == HCW_PIC_OK ? "OK" : r.cnt);
+        rv[i] = WizRowV{ r.a, r.b, tone_col(r.tone), tone_col(r.tone_b != HCT_NONE ? r.tone_b : HCT_MUTED), r.sel,
+                         r.pic == HCW_PIC_NONE ? WIZP_PIC_NONE : r.pic == HCW_PIC_OK ? WIZP_PIC_OK : WIZP_PIC_BAD, r.cnt };
+    }
+    const WizPageV pg = { v->title, v->text, v->pos, v->foot1, v->foot2, v->note, tone_col(v->foot1_tone), tone_col(v->note_tone), v->counted, v->total, v->nrows < WIZP_ROWS ? v->nrows : WIZP_ROWS, rv };
+    wizpanel_draw(&wz_o, st, pg, top, wz_snap_bottom);
+    set_foot(foot_label, v->keys);                          // one key line: the wizard's, in the key bar
+}
+
+// ---- T299 P6, P11: the coach page and the anchor resolver -------------------------------------------------------------------------------------------------
+static bool co_vis(lv_obj_t *o) { return coach_vis(o); }
+static bool co_rect(lv_obj_t *o, TRect *r) { return coach_rect(o, r); }
+static TRect co_union(const TRect &a, const TRect &b) { return coach_union(a, b); }
+
+// The container of the page that is up under the wizard (a page over the settings is a child of theirs)
+static lv_obj_t *co_page(void)
+{
+    if (nv.view == V_SET && nv.cm_mode != CMM_OFF) {
+        return cm_root;
+    }
+    return nv.view >= 0 && nv.view < 6 ? vwin[nv.view] : 0;
+}
+
+// The first title-font label of a page: its title (no per-page handle needed)
+static lv_obj_t *co_title_of(lv_obj_t *p)
+{
+    const uint32_t n = p ? lv_obj_get_child_count(p) : 0;
+    for (uint32_t i = 0; i < n; i++) {
+        lv_obj_t *c = lv_obj_get_child(p, (int32_t)i);
+        if (lv_obj_check_type(c, &lv_label_class) && lv_obj_get_style_text_font(c, LV_PART_MAIN) == F_TITLE && co_vis(c)) {
+            return c;
         }
     }
-    set_txt(wz_pos, v->pos);
-    set_txt(wz_foot1, v->foot1);
-    set_col(wz_foot1, tone_col(v->foot1_tone));
-    set_txt(wz_foot2, v->foot2);
-    set_txt(wz_note, v->note);
-    set_col(wz_note, tone_col(v->note_tone));
-    set_foot(foot_label, v->keys);                          // one key line: the wizard's, in the key bar under the dimmer
+    return 0;
+}
+
+static lv_obj_t *co_status(void)
+{
+    if (nv.view == V_SET) {
+        return nv.cm_mode != CMM_OFF ? cm_note : s_help.note;
+    }
+    return nv.view == V_MENU ? m_note : nv.view == V_EDIT ? e_note : nv.view == V_BROWSE ? b_note : 0;
+}
+
+// The visible rows of the page as rectangles, their names, and the selected one (-1 none). At most `max`. co_cmi[k]: the line of Cores and ROMs that row k is (-1 none),
+// whose other cells (ROMs, saves, missing) a `row:$missing` anchor reads too
+static int co_cmi[24];
+static int co_rows(TRect *r, const char **name, int max, int *sel)
+{
+    int n = 0;
+    *sel = -1;
+    for (int k = 0; k < 24; k++) {
+        co_cmi[k] = -1;
+    }
+    if (nv.view == V_MENU || nv.view == V_EDIT) {
+        Row *rows = nv.view == V_MENU ? mrow : erow;
+        for (int i = 0; i < MROWS_MAX && n < max; i++) {
+            if (co_rect(rows[i].box, &r[n])) {
+                name[n] = rows[i].name ? lv_label_get_text(rows[i].name) : "";
+                if (co_vis(trx_logo_row_mark(rows[i]))) {
+                    *sel = n;
+                }
+                n++;
+            }
+        }
+    } else if (nv.view == V_BROWSE) {
+        TRect hl = { 0, 0, 0, 0 }, t;
+        for (int k = 0; k < 4; k++) {
+            if (co_rect(bw.hl[k], &t)) {
+                hl = co_union(hl, t);
+            }
+        }
+        for (int i = 0; i < BROWS_MAX && n < max; i++) {
+            TRect a = { 0, 0, 0, 0 };
+            if (!co_rect(bw.name[i], &t)) {
+                continue;
+            }
+            a = t;
+            if (co_rect(bw.mark[i], &t)) {
+                a = co_union(a, t);
+            }
+            if (co_rect(bw.size[i], &t)) {
+                a = co_union(a, t);
+            }
+            if (hl.w > 0 && a.y >= hl.y && a.y < hl.y + hl.h) {
+                a = { hl.x, a.y, hl.w, a.h };                       // the list's width, as its selection
+                *sel = n;
+            }
+            r[n] = a;
+            name[n] = lv_label_get_text(bw.name[i]);
+            n++;
+        }
+    } else if (nv.view == V_SET && nv.cm_mode != CMM_OFF) {
+        for (int i = 0; i < CM_ROWS && n < max; i++) {
+            TRect t;
+            if (co_rect(cm_cells[i].cell[0], &t) && lv_label_get_text(cm_cells[i].cell[0])[0]) {
+                r[n] = { t.x, t.y, CW, t.h };
+                name[n] = lv_label_get_text(cm_cells[i].cell[0]);
+                if (n < 24) {
+                    co_cmi[n] = i;
+                }
+                n++;
+            }
+        }
+        *sel = n ? 0 : -1;
+    } else if (nv.view == V_SET) {
+        for (int i = 0; i < SET_SLOTS && n < max; i++) {
+            if (co_rect(s_row[i].box, &r[n])) {
+                name[n] = s_row[i].name ? lv_label_get_text(s_row[i].name) : "";
+                if (s_row[i].mk[0] && co_vis(s_row[i].mk[0])) {
+                    *sel = n;
+                }
+                n++;
+            }
+        }
+    }
+    return n;
+}
+
+// A row's name as the page shows it, compared with the anchor's: the browser's folder may end in "/"
+static bool co_name_is(const char *shown, const char *want)
+{
+    size_t l = strlen(want);
+    return !strncmp(shown, want, l) && (shown[l] == 0 || (shown[l] == '/' && shown[l + 1] == 0));
+}
+
+// T299 P11: the anchor (kind:name) to the rectangle of the live element; false when it is not on the screen now (S14)
+static bool co_resolve(const char *anchor, const char *keys, TRect *out)
+{
+    char kind[16];
+    const char *name = "";
+    if (!anchor[0] || !tour_anchor_split(anchor, kind, sizeof(kind), &name)) {
+        return false;
+    }
+    lv_obj_update_layout(lv_screen_active());
+    if (!strcmp(kind, "nav")) {
+        static const char *const NAVN[] = { "nav.menu", "nav.browse", "nav.edit", "nav.net", "nav.settings" };
+        for (int i = 0; i < NAV_N && i < 5; i++) {
+            if (!strcmp(name, NAVN[i])) {
+                return co_rect(trx_host_nav_item(i), out);
+            }
+        }
+        return false;
+    }
+    if (!strcmp(kind, "key")) {                                // the segment of the bar that names the intent, measured line by line as set_foot wraps it
+        char seg[64];
+        if (!hc_seg_text(hc_ui_view_ctx(), hc_act_by_name(name), seg, sizeof(seg)) || !foot_label) {
+            return false;
+        }
+        const char *t = lv_label_get_text(foot_label);
+        const char *at = strstr(t, seg);
+        TRect fl;
+        if (!at || !co_rect(foot_label, &fl)) {
+            return false;
+        }
+        const char *ls = t;
+        int line = 0;
+        for (const char *c = t; c < at; c++) {
+            if (*c == '\n') {
+                ls = c + 1;
+                line++;
+            }
+        }
+        char pre[256];
+        int pl = (int)(at - ls) + (int)strlen(seg) < (int)sizeof(pre) - 1 ? (int)(at - ls) + (int)strlen(seg) : (int)sizeof(pre) - 1;
+        memcpy(pre, ls, (size_t)pl);                           // the line up to the segment's end: its spaces before the segment count (a trailing space would not)
+        pre[pl] = 0;
+        const lv_font_t *f = lv_obj_get_style_text_font(foot_label, LV_PART_MAIN);
+        lv_point_t a, b;
+        lv_text_get_size(&a, pre, f, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+        lv_text_get_size(&b, seg, f, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+        const int lh = lv_font_get_line_height(f);
+        *out = { fl.x + a.x - b.x, fl.y + line * lh, b.x, lh };
+        (void)keys;
+        return true;
+    }
+    if (!strcmp(kind, "title")) {
+        return co_rect(co_title_of(co_page()), out);
+    }
+    if (!strcmp(kind, "status")) {
+        return co_rect(co_status(), out);
+    }
+    TRect rows[24];
+    const char *names[24];
+    int sel;
+    const int n = co_rows(rows, names, 24, &sel);
+    if (!strcmp(kind, "row")) {
+        if (!strcmp(name, "sel")) {
+            if (sel < 0) {
+                return false;
+            }
+            *out = rows[sel];
+            return true;
+        }
+        if (name[0] == '#') {
+            const int k = atoi(name + 1);
+            if (k < 1 || k > n) {
+                return false;
+            }
+            *out = rows[k - 1];
+            return true;
+        }
+        for (int i = 0; i < n; i++) {
+            if (!strcmp(name, "$cells")) {                     // the first line that has cells (a core's), not the section heading above it
+                if (i < 24 && co_cmi[i] >= 0 && lv_label_get_text(cm_cells[co_cmi[i]].cell[1])[0]) {
+                    *out = rows[i];
+                    return true;
+                }
+                continue;
+            }
+            bool miss = strstr(names[i], "missing") != 0;
+            for (int k = 0; !miss && i < 24 && co_cmi[i] >= 0 && k < 3; k++) {
+                miss = strstr(lv_label_get_text(cm_cells[co_cmi[i]].cell[k + 1]), "missing") != 0;    // the line's last cell names what it misses
+            }
+            if (!strcmp(name, "$missing") ? miss : co_name_is(names[i], name)) {
+                *out = rows[i];
+                return true;
+            }
+        }
+        return false;
+    }
+    if (!strcmp(kind, "part")) {                               // a part of the selected row of the boot menu or the Edit menu
+        if (!strcmp(name, "missing")) {                        // S24: on Cores and ROMs, the cell of the first line that names what it misses (the ROM tour's $romcore)
+            for (int i = 0; i < n && i < 24; i++) {
+                for (int k = 0; co_cmi[i] >= 0 && k < 3; k++) {
+                    lv_obj_t *c = cm_cells[co_cmi[i]].cell[k + 1];
+                    if (strstr(lv_label_get_text(c), "missing") && co_rect(c, out)) {
+                        lv_point_t ts;                         // the cell runs to the page's edge: the mark frames its words
+                        lv_text_get_size(&ts, lv_label_get_text(c), lv_obj_get_style_text_font(c, LV_PART_MAIN), 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+                        out->w = ts.x + 2 < out->w ? ts.x + 2 : out->w;
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+        if ((nv.view != V_MENU && nv.view != V_EDIT) || sel < 0) {
+            return false;
+        }
+        Row *rw = nv.view == V_MENU ? mrow : erow;
+        for (int i = 0; i < MROWS_MAX; i++) {
+            TRect t;
+            if (!co_rect(rw[i].box, &t) || t.y != rows[sel].y) {
+                continue;
+            }
+            lv_obj_t *o = !strcmp(name, "auto") ? rw[i].auto_box : !strcmp(name, "config") ? rw[i].cfg_box : !strcmp(name, "state") ? rw[i].pic
+                        : !strcmp(name, "path") ? (nv.view == V_EDIT ? rw[i].sub : rw[i].ver) : 0;
+            return co_rect(o, out);
+        }
+        return false;
+    }
+    if (!strcmp(kind, "item")) {                               // an F8 row by its declared name
+        if (nv.view != V_SET || nv.cm_mode != CMM_OFF) {
+            return false;
+        }
+        int kinds[HC_SET_SLOTS];
+        const int k = hc_set_kinds(kinds);
+        for (int i = 0; i < k && i < SET_SLOTS; i++) {
+            char id[48];
+            snprintf(id, sizeof(id), "settings.%s", hc_set_id(kinds[i]));
+            if (!strcmp(id, name)) {
+                return co_rect(s_row[i].box, out);
+            }
+        }
+    }
+    return false;
+}
+
+static void co_draw(const HcWizView *v)
+{
+    if (!co_o.root) {
+        return;
+    }
+    const char *foot = v->hint ? v->hint_text : "";                   // S16; S14: an anchor not on the page: no mark, the step's text carries the empty case
+    set_foot(foot_label, v->keys);                                      // S19: the keys that work in this step - before the resolve, which measures a key: anchor in this bar
+    TRect el = { 0, 0, 0, 0 };
+    const bool found = co_resolve(v->anchor, v->keys, &el);
+    const TRect content = { NAV_W, TOP_H, SW - NAV_W, SH - TOP_H - FOOT_H };
+    // rule 3: the content area, what the panel never meets (the selected row and the anchor's row too), the labels it may cover (the rows' text before the
+    // page's lines)
+    const TRect markarea = { 0, TOP_H, SW, SH - TOP_H };
+    TRect avoid[5];
+    int na = 0;
+    avoid[na++] = { 0, SH - FOOT_H, SW, FOOT_H };                       // the key bar
+    TRect st;
+    if (found && co_rect(co_status(), &st)) {                           // an unmarked step (nothing to point at) may lie over the info area so the rows stay readable (the core app keeps clear of its status line always)
+        avoid[na++] = { NAV_W, st.y, SW - NAV_W, st.h };                // the status line, its whole width
+    }
+    if (co_rect(chips_box, &st)) {
+        avoid[na++] = st;                                               // the header chips
+    }
+    TRect rows[24];
+    const char *names[24];
+    int sel;
+    const int nr = co_rows(rows, names, 24, &sel);
+    if (sel >= 0) {
+        avoid[na++] = rows[sel];                                        // the cursor's row
+    }
+    for (int i = 0; found && i < nr; i++) {
+        const int ey = el.y + el.h / 2;
+        if (i != sel && el.x >= content.x && ey >= rows[i].y && ey < rows[i].y + rows[i].h) {
+            avoid[na++] = rows[i];                                      // the row the anchor is in (a cell of it, its badge)
+            break;
+        }
+    }
+    static TRect labs[160];
+    static unsigned char pgl[160];
+    const int nl = coach_labels(co_page(), labs, 0, 160, 0);
+    coach_pagelines(labs, nl, rows, nr, pgl);
+    CoachIn in;
+    in.title = v->title;
+    in.pos = v->tpos;
+    in.text = v->text;
+    in.hint = foot;
+    in.hinting = v->hint;
+    in.found = found;
+    in.narrow = COMPACT;
+    in.el = el;
+    in.content = content;
+    in.markarea = markarea;
+    in.avoid = avoid;
+    in.navoid = na;
+    in.labs = labs;
+    in.pgl = pgl;
+    in.nlabs = nl;
+    coach_draw(&co_o, co_style(), in);
 }
 
 // Draws the wizard's state; a new page (another title) or a panel that is not up yet opens a TrxPage, a cursor move or a note does not.
@@ -3210,6 +2822,18 @@ static void wz_draw(void)
         return;
     }
     hc_wiz_view(v, HC_WIZ_ROWS, 0);
+    if (v->coach) {                                                // T299: a coach step: the live view, the mark and the small panel
+        if (!lv_obj_has_flag(wz_root, LV_OBJ_FLAG_HIDDEN)) {
+            trx_page_hide(wz_root);
+        }
+        co_draw(v);
+        free(v);
+        trx_lv_handler();
+        return;
+    }
+    if (co_o.root && !lv_obj_has_flag(co_o.root, LV_OBJ_FLAG_HIDDEN)) {
+        trx_page_hide(co_o.root);
+    }
     if (lv_obj_has_flag(wz_root, LV_OBJ_FLAG_HIDDEN) || strcmp(lv_label_get_text(wz_title), v->title)) {
         TrxPage page(wz_root);
         wz_fill(v);
@@ -3224,62 +2848,32 @@ static void areas_forget(void)
 {
     vhold = 0;
     memset(vwin, 0, sizeof(vwin));
-    rn_root = wl_root = oc_root = we_root = st_root = cf_root = wz_root = pq_root = fm_root = 0;
-    wz_panel = wz_title = wz_text = wz_foot1 = wz_foot2 = wz_note = wz_pos = 0;
-    memset(wz_a, 0, sizeof(wz_a));
-    memset(wz_b, 0, sizeof(wz_b));
-    memset(wz_pb, 0, sizeof(wz_pb));
-    memset(wz_pl, 0, sizeof(wz_pl));
-    memset(wz_mk, 0, sizeof(wz_mk));
-    b_left = b_right = c_pat = 0;
-    memset(b_mark, 0, sizeof(b_mark));
-    memset(b_hl, 0, sizeof(b_hl));
-    memset(s_box, 0, sizeof(s_box));
-    memset(s_mk, 0, sizeof(s_mk));
+    rn_root = wl_root = oc_root = we_root = cf_root = pq_root = 0;
+    memset(&co_o, 0, sizeof(co_o));
+    memset(&wz_o, 0, sizeof(wz_o));
+    trx_browse_forget(bw);
+    memset(&ctest, 0, sizeof(ctest));
+    memset(s_row, 0, sizeof(s_row));
     cm_root = wm_root = pm_root = 0;
-    memset(pm_box, 0, sizeof(pm_box));
-    memset(n_smk, 0, sizeof(n_smk));
+    memset(&pm, 0, sizeof(pm));
+    memset(wm_row, 0, sizeof(wm_row));
     // every other child of a lazy area: the canvas change deleted the objects, a pointer left behind would be written to
     e_def = e_menu = e_note = e_pos = 0;
-    b_path = b_pos = b_empty = b_note = b_sub = 0;
-    memset(b_name, 0, sizeof(b_name));
-    memset(b_size, 0, sizeof(b_size));
-    r_title = r_msg = r_err = 0;
-    memset(r_key, 0, sizeof(r_key));
-    memset(r_val, 0, sizeof(r_val));
+    b_note = b_sub = 0;
     n_eth = n_ftp = n_media = n_rest = n_wst = n_wnet = n_wip = n_wmac = n_note = 0;
-    memset(n_snm, 0, sizeof(n_snm));
-    memset(n_sval, 0, sizeof(n_sval));
     wm_a = wm_b = wm_c = wm_note = 0;
-    memset(s_name, 0, sizeof(s_name));
-    memset(s_val, 0, sizeof(s_val));
-    s_help = s_note = 0;
+    memset(&s_help, 0, sizeof(s_help));
     cm_head = cm_note = cm_pos = 0;
-    memset(cm_row, 0, sizeof(cm_row));
-    memset(cm_cell, 0, sizeof(cm_cell));
-    pm_info = pm_note = 0;
-    memset(pm_name, 0, sizeof(pm_name));
-    memset(pm_hz, 0, sizeof(pm_hz));
-    memset(pm_tag, 0, sizeof(pm_tag));
-    memset(pm_mk, 0, sizeof(pm_mk));
+    memset(cm_cells, 0, sizeof(cm_cells));
     pq_title = pq_l0 = pq_l1 = pq_key = 0;
-    rn_head = rn_sub = rn_in = rn_cur = rn_msg = 0;
-    wl_title = wl_sub = wl_msg = wl_keys = 0;
-    memset(wl_a, 0, sizeof(wl_a));
-    memset(wl_b, 0, sizeof(wl_b));
-    memset(wl_c, 0, sizeof(wl_c));
-    memset(wl_mk, 0, sizeof(wl_mk));
-    oc_panel = oc_title = oc_sub = oc_msg = 0;
-    memset(oc_a, 0, sizeof(oc_a));
-    memset(oc_df, 0, sizeof(oc_df));
-    memset(oc_pb, 0, sizeof(oc_pb));
-    memset(oc_pl, 0, sizeof(oc_pl));
-    memset(oc_mk, 0, sizeof(oc_mk));
-    we_title = we_sub = we_in = we_msg = we_keys = 0;
+    memset(&rn, 0, sizeof(rn));
+    memset(&wl, 0, sizeof(wl));
+    memset(&oc, 0, sizeof(oc));
+    memset(&we, 0, sizeof(we));
     cf_title = cf_text = cf_hint = 0;
-    fm_box = fm_title = fm_pctl = fm_inbox = fm_in = fm_msg = fm_bar = fm_key = 0;
-    memset(fm_l, 0, sizeof(fm_l));
-    st_err = st_title = st_bar = st_text = st_pctl = st_hint = 0;
+    memset(&fm, 0, sizeof(fm));
+    trx_flow_forget(&fm);
+    trx_start_forget(&st);
 }
 
 // One step of an area; true when the area is complete.
@@ -3308,7 +2902,7 @@ static bool area_step(int a)
     for (int x = a + 1; x < A_N; x++) {
         later = later || (x >= A_RENAME && b_done[x]);
     }
-    lv_obj_t *const ord[] = { rn_root, wl_root, oc_root, we_root, st_root, cf_root, wz_root, pq_root, fm_root };
+    lv_obj_t *const ord[] = { rn_root, wl_root, oc_root, we_root, st.root, cf_root, wz_root, pq_root, fm.root };
     if (a >= A_RENAME && later) {
         for (lv_obj_t *o : ord) {
             if (o) {
@@ -3393,15 +2987,7 @@ static void start_screen_open(const char *title, bool full = false)
         return;
     }
     EN(A_START);
-    {
-        TrxPage page(st_root);
-        set_txt(st_title, title);
-        set_txt(st_err, "");
-        set_txt(st_text, full ? step_name_full[0] : step_name[0]);
-        set_txt(st_pctl, "");
-        set_txt(st_hint, "RUN/STOP or ESC stops the start");
-        trx_pbar_set(st_bar, 0, 100);
-    }
+    trx_start_open(&st, title, full ? step_name_full[0] : step_name[0], "RUN/STOP or ESC stops the start");
     st_shown_step = -1;
     st_shown_pct = -2;
     st_msg[0] = st_shown_msg[0] = 0;
@@ -3424,7 +3010,7 @@ static void start_screen_update(bool force)
     if (have_ui) {
         EN(A_START);
     }
-    if (!have_ui || !st_root) {
+    if (!have_ui || !st.root) {
         return;
     }
     if (!dg_due(st_gate, now_ms(), force)) {
@@ -3433,24 +3019,17 @@ static void start_screen_update(bool force)
     // one line of text that changes with the phase: the message of progress(), else the step's own words; nothing is stopped by the host after the hand-over step
     const char *line = st_step < STEPS ? (st_msg[0] ? st_msg : (st_full ? step_name_full[st_step] : step_name[st_step])) : 0;
     if (st_shown_step != st_step) {
-        TrxPage page(st_root, st_bar);       // a new step changes the line and the hint together: one redraw of the panel (its bar row stays as it is), not label by label
+        trx_start_step(&st, line, st_step >= STEP_HANDOVER ? "" : "RUN/STOP or ESC stops the start");     // line and hint together: one redraw of the panel
         if (line) {
-            set_txt(st_text, line);
             snprintf(st_shown_msg, sizeof(st_shown_msg), "%s", st_msg);
         }
-        set_txt(st_hint, st_step >= STEP_HANDOVER ? "" : "RUN/STOP or ESC stops the start");
         st_shown_step = st_step;
     } else if (line && strcmp(st_msg, st_shown_msg)) {
-        set_txt(st_text, line);              // only the line changes within a step: one label, no page change
+        trx_start_text(&st, line);           // only the line changes within a step: one label, no page change
         snprintf(st_shown_msg, sizeof(st_shown_msg), "%s", st_msg);
     }
     if (st_shown_pct != st_pct && st_step < STEPS) {
-        char sp[8];
-        int bp = start_bar_pct(st_step, st_pct);
-        snprintf(sp, sizeof(sp), "%d", bp);
-        strcat(sp, "%");             // not through the format: the firmware's printf has no %%
-        set_txt(st_pctl, sp);
-        trx_pbar_set(st_bar, bp, 100);
+        trx_start_bar(&st, start_bar_pct(st_step, st_pct));
         st_shown_pct = st_pct;
     }
     trx_lv_handler();
@@ -3459,17 +3038,13 @@ static void start_screen_update(bool force)
 // The bench: the start bar's fill in pixels (0: hidden) and the track's width.
 int hostui_test_start_bar(int *track_w)
 {
-    lv_obj_t *f = st_bar ? lv_obj_get_child(st_bar, 0) : NULL;
-    if (track_w) {
-        *track_w = st_bar ? lv_obj_get_width(st_bar) : 0;
-    }
-    return f && !lv_obj_has_flag(f, LV_OBJ_FLAG_HIDDEN) ? lv_obj_get_width(f) : 0;
+    return trx_start_bar_px(&st, track_w);
 }
 
 static void start_screen_close(void)
 {
-    if (st_root) {
-        trx_page_hide(st_root);
+    trx_start_close(&st);
+    if (st.root) {
         trx_lv_handler();
     }
 }
@@ -3495,7 +3070,9 @@ static int progress(int step, int pct, const char *msg, void *)
     st_pct = pct;
     snprintf(st_msg, sizeof(st_msg), "%s", msg ? msg : "");
     hostapi_flow_progress(pct, 100, msg ? msg : (st_full ? step_name_full[step] : step_name[step]));
-    start_screen_update(false);                                // T297 S6: a step change is drawn at the next due draw (at most twice a second), not at once
+    // T297 S6: a step change is drawn at the next due draw (at most twice a second), not at once. T304 (UX review): a new line after the hand-over step is drawn at once:
+    // nothing follows it on the panel while the settings seesaw runs (its CS_SAY, its medium wait's line)
+    start_screen_update(step >= STEP_HANDOVER && st_msg[0] && strcmp(st_msg, st_shown_msg) != 0);
     static uint32_t last_poll;
     uint32_t t = now_ms();
     if (!newstep && t - last_poll < 50) {
@@ -3520,8 +3097,8 @@ static void start_fail(const char *why, bool hint_r = false)
     snprintf(em, sizeof(em), "%s. %sAny key returns to the menu.", why ? why : "failed",
              hint_r ? "Press R on the entry in the menu to check it again. " : "");
     snprintf(st_err_last, sizeof(st_err_last), "%s", em);
-    if (st_err) {
-        set_txt(st_err, em);
+    if (st.err) {
+        trx_start_error(&st, em);
         start_screen_update(true);
     }
     hostapi_ask(em, KEY_RETURN, KEY_RETURN);                   // any key leaves: the service answers either way with RETURN
@@ -3599,8 +3176,8 @@ static bool confirm_full(const char *title)
     if (cf_root) {
         {
             TrxPage page(cf_root);
-            set_txt(cf_title, "Start full firmware?");
-            set_txt(cf_text, last_confirm);
+            trx_lbl_set(cf_title, "Start full firmware?");
+            trx_lbl_set(cf_text, last_confirm);
         }
         trx_lv_handler();
     }
@@ -3663,113 +3240,21 @@ static void start_any(const char *path, const char *title, const BootEntry *trus
 // Reached from the media level of the File Browser with F. One modal loop in the UI task (like a core start): while it runs nothing else of
 // the UI runs, so no key starts a core; a command from the network is answered "busy" and dropped, never kept for later.
 // There is no route for it in webui.cc and no state of it in the snapshot (D9, S3).
-struct FmPage {
-    char title[72];
-    uint32_t border;
-    char line[FM_LINES][124];
-    uint32_t lcol[FM_LINES];
-    bool input;
-    char typed[FMTC_NAME_MAX + 4];
-    char msg[124];
-    uint32_t mcol;
-    int bar;                         // -1 = hidden
-    char hint[124];                  // the page's keys: the footer says them while the page is up
-    char pct[16];                    // "37 %", right-aligned on the last line (the one progress number, beside what is being done)
-    bool hint_foot;                  // the keys are in the footer only
-};
+typedef TrxFlowData FmPage;
 
 static FmPage fm_last;               // what the panel shows now (the bench reads it)
 static int fm_pages;                 // pages drawn, for the bench
 static uint32_t fm_last_draw;
-static uint32_t fm_border_shown;
 
 // A new page (T167 5.9) and a tick of the page that is up are told apart by what is drawn: the title, the frame colour, the input field, the bar
 // being there and the colour of any line are the page; the text of a line, the message, the hint and the bar's value are what a tick changes.
 // A page is drawn through TrxPage (one redraw of the panel); a tick changes its labels in place, so a number does not redraw 760x440 pixels.
-static bool fm_up;                   // the panel shows a page (fm_shown): false after fm_close()
 static void overlay_state_forget(void)
 {
     st_shown_step = -1;
     st_shown_pct = -2;
-    fm_up = false;
-    fm_border_shown = 0xFFFFFFFFu;
+    trx_flow_forget(&fm);
 }
-static FmPage fm_shown;
-static bool fm_is_new_page(const FmPage &pg)
-{
-    if (!fm_up || strcmp(fm_shown.title, pg.title) || fm_shown.border != pg.border || fm_shown.input != pg.input || (fm_shown.bar < 0) != (pg.bar < 0) ||
-        fm_shown.mcol != pg.mcol) {
-        return true;
-    }
-    for (int i = 0; i < FM_LINES; i++) {
-        if (fm_shown.lcol[i] != pg.lcol[i]) {
-            return true;
-        }
-    }
-    return false;
-}
-
-// The page is as high as what it shows: title, the lines up to the last one, the input box, the bar, the message under it. A page with a bar keeps the
-// message row (it appears and goes within one page), so a tick never changes the height. The lines have their own rows; only the position of what comes
-// after them depends on how many there are.
-static void fm_place(lv_obj_t *o, int x, int y)
-{
-    if (lv_obj_get_x(o) != x || lv_obj_get_y(o) != y) {
-        lv_obj_set_pos(o, x, y);
-    }
-}
-
-static void fm_apply(const FmPage &pg)
-{
-    if (fm_border_shown != pg.border) {
-        lv_obj_set_style_border_color(fm_box, lv_color_hex(pg.border), 0);
-        fm_border_shown = pg.border;
-    }
-    set_txt(fm_title, pg.title);
-    int n = 0;
-    for (int i = 0; i < FM_LINES; i++) {
-        set_txt(fm_l[i], pg.line[i]);
-        set_col(fm_l[i], pg.lcol[i]);
-        if (pg.line[i][0]) {
-            n = i + 1;
-        }
-    }
-    int y = 58 + n * FM_P + 6;
-    if (pg.input) {
-        fm_place(fm_inbox, 20, y);
-        y += 44;
-    }
-    set_hidden(fm_inbox, !pg.input);
-    set_txt(fm_in, pg.typed);
-    set_txt(fm_pctl, pg.pct);
-    fm_place(fm_pctl, FM_W - 140, 58 + (n ? n - 1 : 0) * FM_P);
-    set_hidden(fm_pctl, !pg.pct[0]);
-    set_hidden(fm_bar, pg.bar < 0);
-    if (pg.bar >= 0) {
-        fm_place(fm_bar, 20, y + 4);
-        trx_pbar_set(fm_bar, pg.bar, 100);
-        y += 26;
-    }
-    fm_place(fm_msg, 20, y);
-    set_txt(fm_msg, pg.msg);
-    set_col(fm_msg, pg.mcol);
-    if (pg.msg[0] || pg.bar >= 0) {
-        y += 34;
-    }
-    set_hidden(fm_key, !pg.hint[0] || pg.hint_foot);    // T152 D10: a page's keys end the box, one blank line apart (the footer says them too); hint_foot: the footer only
-    if (pg.hint[0] && !pg.hint_foot) {
-        y += FM_P;
-        fm_place(fm_key, 20, y);
-        set_txt(fm_key, pg.hint);
-        y += FM_P;
-    }
-    int h = y + 14 < 140 ? 140 : y + 14;
-    if (lv_obj_get_height(fm_box) != h) {
-        lv_obj_set_height(fm_box, h);
-    }
-    fm_place(fm_box, lv_obj_get_x(fm_box), (CH - h) / 2);
-}
-
 // The key a page takes as its "yes" (T192: the service answers a page's question with it); RETURN unless the page's flow sets another before it draws.
 static int fm_yes_key = KEY_RETURN;
 
@@ -3805,7 +3290,7 @@ static void fm_draw(const FmPage &pg, bool force = true)
     if (have_ui) {
         EN(A_START);
     }
-    if (!have_ui || !fm_root) {
+    if (!have_ui || !fm.root) {
         return;
     }
     uint32_t t = now_ms();
@@ -3813,8 +3298,8 @@ static void fm_draw(const FmPage &pg, bool force = true)
         return;
     }
     fm_last_draw = t;
-    bool newpage = fm_is_new_page(pg);
-    if (!fm_up) {                                       // the page comes up: its keys are the footer from now on
+    bool newpage = trx_flow_is_new(&fm, pg);
+    if (!fm.up) {                                       // the page comes up: its keys are the footer from now on
         snprintf(fm_foot_saved, sizeof(fm_foot_saved), "%s", lv_label_get_text(foot_label));
     }
     if (strcmp(lv_label_get_text(foot_label), pg.hint)) {
@@ -3823,14 +3308,7 @@ static void fm_draw(const FmPage &pg, bool force = true)
             trx_lv_handler();                           // the footer is its own small refresh, so that the page change below stays one area
         }
     }
-    if (newpage) {
-        TrxPage page(fm_root);
-        fm_apply(pg);
-    } else {
-        fm_apply(pg);
-    }
-    fm_shown = pg;
-    fm_up = true;
+    trx_flow_apply(&fm, pg);
     trx_lv_handler();
 }
 
@@ -3846,12 +3324,12 @@ static void fm_close(void)
         return;
     }
 #endif
-    if (fm_root) {
-        trx_page_hide(fm_root);
-        if (fm_up) {
+    if (fm.root) {
+        const bool was_up = fm.up;
+        trx_flow_hide(&fm);
+        if (was_up) {
             set_foot(foot_label, fm_foot_saved);
         }
-        fm_up = false;
         trx_lv_handler();
     }
 }
@@ -3962,6 +3440,8 @@ static uint8_t *fe_app_buf(void *) { return FW_APP_BUF; }
 static CorSource *fe_open(void *, const char *path) { return board_fs.open(path); }
 static int fe_list(void *, const char *dir, HostDirEntry *out, int max, bool only_bundles) { return hostfs_list(dir, out, max, only_bundles); }
 static bool fe_power_cycle(void *, const char **why) { return esp_power_cycle(why); }
+static bool fe_updated(void *) { return hs_wizard_mark_update(); }        // T299 D15: the next start plays the update flow once
+static bool ue_power(void *, bool off, const char **why) { return off ? esp_power_off(why) : esp_power_cycle(why); }     // T305
 
 // T271 D2, D8, D16: the question before a start with a patch. True: go on (no question due, or yes). Y remembers the pair (patch, module version); N remembers nothing.
 static bool confirm_patch_esp(const char *file)
@@ -3997,7 +3477,7 @@ static const HcFlowEnv flow_env = { fe_draw, fe_getch_nowait, fe_getch, fe_idle,
 #else
                                     0,
 #endif
-                                    fe_note, fe_refused, fe_write_failed, fe_log, fe_now, fe_flash, fe_bit_buf, fe_app_buf, fe_open, fe_list, fe_power_cycle, 0 };
+                                    fe_note, fe_refused, fe_write_failed, fe_log, fe_now, fe_flash, fe_bit_buf, fe_app_buf, fe_open, fe_list, fe_power_cycle, 0, fe_updated };
 static const HcFlowEnv &flow_env_ref(void) { return flow_env; }
 
 // ---- the WiFi page's actions and modals: the screen's side (host_core_flow_wifi.cc runs them) ----
@@ -4040,9 +3520,7 @@ static void ww_draw_entry(void *, const HcWifiEntry &e, bool first)
 {
     if (first) {
         TrxPage page(we_root);
-        set_txt(we_title, e.title);
-        set_txt(we_sub, e.sub);
-        set_txt(we_keys, e.keys);
+        trx_entry_head(&we, e.title, e.sub, e.keys);
         we_draw(e);
     } else {
         we_draw(e);
@@ -4078,8 +3556,8 @@ static void fo_progress_ui(void *, int pct, const char *label, const char *text)
     hostapi_flow_progress(pct, 100, label);
     if (text) {
         hc_note_set(text, HCT_MUTED);
-        set_txt(b_note, nv.note);
-        set_col(b_note, note_color());
+        trx_lbl_set(b_note, nv.note);
+        trx_lbl_col(b_note, note_color());
         trx_lv_handler();
     }
 }
@@ -4564,12 +4042,18 @@ static void apply_updates(void)
     {                                                         // T294: the setup wizard's panel, from the core's state when it changed (a full redraw put the view's keys back: drawn again)
         static uint32_t wz_shown;
         if (have_ui && hc_wiz_is_open()) {
-            if (wz_shown != hc_wiz_rev() || was_full || (wz_root && lv_obj_has_flag(wz_root, LV_OBJ_FLAG_HIDDEN))) {
+            lv_obj_t *up = hc_wiz_coach() ? co_o.root : wz_root;       // T299 R8: a coach step hides the wizard's panel; its own root says whether it is up
+            if (wz_shown != hc_wiz_rev() || was_full || (up && lv_obj_has_flag(up, LV_OBJ_FLAG_HIDDEN))) {
                 wz_draw();
                 wz_shown = hc_wiz_rev();
             }
-        } else if (wz_root && !lv_obj_has_flag(wz_root, LV_OBJ_FLAG_HIDDEN)) {
-            trx_page_hide(wz_root);                           // the wizard ended: the view under it was drawn again (on_key's redraw)
+        } else if ((wz_root && !lv_obj_has_flag(wz_root, LV_OBJ_FLAG_HIDDEN)) || (co_o.root && !lv_obj_has_flag(co_o.root, LV_OBJ_FLAG_HIDDEN))) {
+            if (wz_root && !lv_obj_has_flag(wz_root, LV_OBJ_FLAG_HIDDEN)) {
+                trx_page_hide(wz_root);                       // the wizard ended: the view under it was drawn again (on_key's redraw)
+            }
+            if (co_o.root && !lv_obj_has_flag(co_o.root, LV_OBJ_FLAG_HIDDEN)) {
+                trx_page_hide(co_o.root);                       // T299: a coach step was up
+            }
             trx_lv_handler();
             wz_shown = 0;
         }
@@ -4643,6 +4127,7 @@ static bool try_load_cfg(void)
 #define DIRECT_MEDIUM_WAIT_MS BOOT_WAIT_MS   // issue #14: a default on SD / USB whose file is not there yet: the medium may still be coming up (a USB stick takes many seconds)
 static bool direct_video_done;          // the picture was put up by the direct phase: the menu's start-up must not do it again
 static bool wiz_first;                   // T294 D6, D20: the first start of a new installation whose mark landed (directboot_setup_due): the wizard opens over the menu's first frame, once
+static int wiz_occ;                      // T299 P1: its occasion (tour.h TO_NEW, TO_UPDATE), read before the mark
 static bool direct_ask_pending;          // T271 D20: the core to start is a patch whose ESP32 question is due: the menu comes up and the loop starts it at once, so the question is asked
 static int direct_target = -1;           // T290 D8: the entry a power-on starts (hc_boot_target) and the config it starts with
 static char direct_cfg[CONFIG_NAME_MAX + 1];
@@ -4765,6 +4250,7 @@ static void direct_phase(void)
     in.dstate = DD_OK;
     // T294 D6, D20, review S1: the first start shows the menu with the setup wizard. The mark is written here, before the decision, and the first start is taken
     // only when it landed: a host.cfg that reads but cannot be written would otherwise replace the auto core with the wizard at every power-on
+    wiz_occ = hs_wizard_occasion();                     // T299 S2: new or update, read before the mark makes it none
     in.setup_due = directboot_setup_due(hs_wizard_due, hs_wizard_mark);
     wiz_first = in.setup_due;                           // the wizard opens over the menu's first frame, whatever brings the menu up
     // everything but the default's file says "start": the picture and the one line go up now, so the person sees what to hold during the window
@@ -5238,6 +4724,7 @@ static const HcUiEnv &ui_env_ref(void)
     env.fo = &fo_env;
     env.cm = &cm_env_ref();
     env.wifi = &wifi_env;
+    env.power = ue_power;
     return env;
 }
 
@@ -5360,7 +4847,7 @@ void hostui_run(void)
         }
         if (wiz_first && have_ui && nv.view == V_MENU && !hv_state()->pending) {
             wiz_first = false;                                    // T294 D6: the mark was written in direct_phase, so ESC, the last page and a power cycle all end it for good
-            hc_wiz_open();
+            hc_wiz_open(wiz_occ ? wiz_occ : TO_NEW);                // T299 P1: the flow of the occasion
             STARTLOG("first start: the setup wizard opens");
         }
         if (direct_ask_pending && have_ui && nv.view == V_MENU) {
@@ -5557,8 +5044,9 @@ void hostui_test_init(const char *cfgtext)
     hostui_test_init_lazy(cfgtext);
     hostui_test_lazy_drain();
     show_view(cur_view());
+    const int occ = hs_wizard_occasion();                       // T299: the occasion, read before the mark
     if (directboot_setup_due(hs_wizard_due, hs_wizard_mark)) {   // T294 D6: the first start (the rig's mark, the menu simulator's --first-start), as direct_phase and the main loop open it
-        hc_wiz_open();
+        hc_wiz_open(occ ? occ : TO_NEW);
         apply_updates();
     }
     lv_refr_now(NULL);
@@ -5652,7 +5140,7 @@ bool hostui_test_note2(char *text, int tn)
 }
 bool hostui_test_note_rect(int *x1, int *y1, int *x2, int *y2, char *text, int tn)
 {
-    lv_obj_t *o = nv.view == V_MENU ? m_note : nv.view == V_BROWSE ? b_note : nv.view == V_EDIT ? e_note : nv.view == V_SET ? (nv.pm_mode ? pm_note : s_note) : NULL;
+    lv_obj_t *o = nv.view == V_MENU ? m_note : nv.view == V_BROWSE ? b_note : nv.view == V_EDIT ? e_note : nv.view == V_SET ? (nv.pm_mode ? pm_note : s_help.note) : NULL;
     if (!o) {
         return false;
     }
@@ -5683,7 +5171,7 @@ void hostui_test_mode(int sys, int hdmi)
 void hostui_test_panels_hide(void)
 {
     build_rest_all();
-    trx_page_hide(st_root);
+    trx_page_hide(st.root);
     trx_page_hide(cf_root);
     trx_page_hide(rn_root);
     trx_page_hide(wl_root);
@@ -5854,9 +5342,9 @@ int hostui_test_dump(char *out, int max)
         if (b > bottom) bottom = b;
         char ic[24] = "tag";                            // the menu's rows carry the logo (T209 D6), the editor's rows none
         char subb[200];
-        const char *sub = lv_label_get_text(rows[r].b);   // the menu: the version; the editor: the path, then its right group's version (D16)
-        if (nv.view == V_EDIT && lv_label_get_text(rows[r].vl)[0]) {
-            snprintf(subb, sizeof(subb), "%s  %s", sub, lv_label_get_text(rows[r].vl));
+        const char *sub = lv_label_get_text(nv.view == V_EDIT ? rows[r].sub : rows[r].ver);   // the menu: the version; the editor: the path, then its right group's version (D16)
+        if (nv.view == V_EDIT && lv_label_get_text(rows[r].ver)[0]) {
+            snprintf(subb, sizeof(subb), "%s  %s", sub, lv_label_get_text(rows[r].ver));
             sub = subb;
         }
         if (nv.view != V_EDIT && !lv_obj_has_flag(rows[r].img, LV_OBJ_FLAG_HIDDEN)) {
@@ -5867,15 +5355,15 @@ int hostui_test_dump(char *out, int max)
         if (hc_row_entry(first + r, true, &er)) {
             word = er.badge;
         }
-        n += snprintf(out + n, max - n, "row %d|%s|%s|%s|%s|%s|%s\n", first + r, lv_label_get_text(rows[r].a), sub, word,
-                      lv_obj_has_flag(rows[r].defb, LV_OBJ_FLAG_HIDDEN) ? "" : "auto", first + r == nv.sel ? "SEL" : "", ic);
+        n += snprintf(out + n, max - n, "row %d|%s|%s|%s|%s|%s|%s\n", first + r, lv_label_get_text(rows[r].name), sub, word,
+                      lv_obj_has_flag(rows[r].auto_box, LV_OBJ_FLAG_HIDDEN) ? "" : "auto", first + r == nv.sel ? "SEL" : "", ic);
         {                                                                  // T209 D10/D11/D12: the pictogram as drawn (group, tint, size) and the marker's text
-            n += snprintf(out + n, max - n, "pic %d|%s|%06x|%dx%d|%s\n", first + r, rows[r].pcs == HCP_OK ? "ok" : rows[r].pcs == HCP_CHECK ? "check" : "bad",
-                          (unsigned)lv_color_to_u32(lv_obj_get_style_image_recolor(rows[r].stb, LV_PART_MAIN)) & 0xffffff,
-                          (int)lv_obj_get_width(rows[r].stb), (int)lv_obj_get_height(rows[r].stb), lv_label_get_text(rows[r].defl));
+            n += snprintf(out + n, max - n, "pic %d|%s|%06x|%dx%d|%s\n", first + r, trx_state_pic_group(rows[r].pic) == HCP_OK ? "ok" : trx_state_pic_group(rows[r].pic) == HCP_CHECK ? "check" : "bad",
+                          (unsigned)lv_color_to_u32(lv_obj_get_style_image_recolor(rows[r].pic, LV_PART_MAIN)) & 0xffffff,
+                          (int)lv_obj_get_width(rows[r].pic), (int)lv_obj_get_height(rows[r].pic), lv_label_get_text(rows[r].auto_l));
         }
-        if (!lv_obj_has_flag(rows[r].cfb, LV_OBJ_FLAG_HIDDEN)) {           // T198 D15: the "N configs" badge as drawn, a line of its own (the row line above is matched by prefix)
-            n += snprintf(out + n, max - n, "cfgbadge %d|%s\n", first + r, lv_label_get_text(rows[r].cfl));
+        if (!lv_obj_has_flag(rows[r].cfg_box, LV_OBJ_FLAG_HIDDEN)) {           // T198 D15: the "N configs" badge as drawn, a line of its own (the row line above is matched by prefix)
+            n += snprintf(out + n, max - n, "cfgbadge %d|%s\n", first + r, lv_label_get_text(rows[r].cfg_l));
         }
     }
     int note_y = lv_obj_get_y(nv.view == V_EDIT ? e_note : m_note);
@@ -5893,8 +5381,8 @@ void hostui_test_confirm_panel(bool show)
     if (show) {
         snprintf(last_confirm, sizeof(last_confirm), "%s replaces the host. The way back is to switch the power off and on.", "u64_mk2_artix 2026/09/10 11:00:57");
         TrxPage page(cf_root);
-        set_txt(cf_title, "Start full firmware?");
-        set_txt(cf_text, last_confirm);
+        trx_lbl_set(cf_title, "Start full firmware?");
+        trx_lbl_set(cf_text, last_confirm);
     } else {
         trx_page_hide(cf_root);
     }
@@ -5913,11 +5401,11 @@ const char *hostui_test_browse_sub(void) { return lv_label_get_text(b_sub); }
 
 int hostui_test_browse_right(char *out, int max)
 {
-    int n = snprintf(out, max, "title=%s|", lv_label_get_text(r_title));
+    int n = snprintf(out, max, "title=%s|", lv_label_get_text(bw.title));
     for (int i = 0; i < 7; i++) {
-        n += snprintf(out + n, max - n, "%s=%s|", lv_label_get_text(r_key[i]), lv_label_get_text(r_val[i]));
+        n += snprintf(out + n, max - n, "%s=%s|", lv_label_get_text(bw.key[i]), lv_label_get_text(bw.val[i]));
     }
-    n += snprintf(out + n, max - n, "msg=%s|err=%s|shown=%d", lv_label_get_text(r_msg), lv_label_get_text(r_err), !lv_obj_has_flag(r_msg, LV_OBJ_FLAG_HIDDEN));
+    n += snprintf(out + n, max - n, "msg=%s|err=%s|shown=%d", lv_label_get_text(bw.msg), lv_label_get_text(bw.err), !lv_obj_has_flag(bw.msg, LV_OBJ_FLAG_HIDDEN));
     return n;
 }
 
@@ -5962,8 +5450,8 @@ int hostui_test_settings(char *out, int max)
 {
     int n = snprintf(out, max, "sel=%d|", nv.ssel);
     for (int i = 0; i < SET_SLOTS; i++) {
-        if (!lv_obj_has_flag(s_box[i], LV_OBJ_FLAG_HIDDEN)) {
-            n += snprintf(out + n, max - n, "%s=%s|", lv_label_get_text(s_name[i]), lv_label_get_text(s_val[i]));
+        if (!lv_obj_has_flag(s_row[i].box, LV_OBJ_FLAG_HIDDEN)) {
+            n += snprintf(out + n, max - n, "%s=%s|", lv_label_get_text(s_row[i].name), lv_label_get_text(s_row[i].val));
         }
     }
     return n;
@@ -5983,7 +5471,7 @@ void hostui_test_rename_panel(bool show, const char *name, int cur, const char *
     e.cur = cur < e.len ? cur : e.len;
     {
         TrxPage page(rn_root);
-        set_txt(rn_sub, "/SD/cores/amiga1200.cor");
+        trx_entry_head(&rn, 0, "/SD/cores/amiga1200.cor", 0);
         HcRenamePage p;
         memset(&p, 0, sizeof(p));
         memcpy(p.typed, e.buf, sizeof(p.typed));
@@ -6008,7 +5496,7 @@ const char *hostui_test_wl_sub(void) { return hc_wifi_last_sub(); }
 bool hostui_test_wf_op_run(void) { return hc_wifi_op_run(); }
 const char *hostui_test_net_text(int which)
 {
-    lv_obj_t *l = which == 97 ? n_rest : which == 98 ? n_ftp : which == 99 ? n_note : which == 0 ? n_wst : which == 1 ? n_wnet : which == 2 ? n_wip : which == 3 ? n_wmac : which == 4 ? n_eth : n_sval[which - 5];
+    lv_obj_t *l = which == 97 ? n_rest : which == 98 ? n_ftp : which == 99 ? n_note : which == 0 ? n_wst : which == 1 ? n_wnet : which == 2 ? n_wip : which == 3 ? n_wmac : which == 4 ? n_eth : wm_row[which - 5].val;
     return lv_label_get_text(l);
 }
 const char *hostui_test_net_label(int i) { return i < NS_N ? hc_wifi_net_set_name(i) : 0; }
@@ -6048,21 +5536,15 @@ void hostui_test_wifi_panel(int what, int sel_)
         int vis = wifi_entry_vis();
         if (what == 2) {
             le_init(&e, "correct horse battery", 62, "");
-            set_txt(we_title, "Password");
-            set_txt(we_sub, "Home WLAN    WPA2 PSK");
-            set_txt(we_keys, "RETURN connects    ESC cancels    LEFT/RIGHT HOME END move    INS blank");
+            trx_entry_head(&we, "Password", "Home WLAN    WPA2 PSK", "RETURN connects    ESC cancels    LEFT/RIGHT HOME END move    INS blank");
             hc_wifi_entry_make(&en, "Password", "Home WLAN    WPA2 PSK", "RETURN connects    ESC cancels    LEFT/RIGHT HOME END move    INS blank", e, true, "", vis);
         } else if (what == 3) {
             le_init(&e, "Cafe Lumiere", 32, "");
-            set_txt(we_title, "Enter access point");
-            set_txt(we_sub, "The name of the network (SSID)");
-            set_txt(we_keys, "RETURN next    ESC cancels    LEFT/RIGHT HOME END move    INS blank");
+            trx_entry_head(&we, "Enter access point", "The name of the network (SSID)", "RETURN next    ESC cancels    LEFT/RIGHT HOME END move    INS blank");
             hc_wifi_entry_make(&en, "Enter access point", "The name of the network (SSID)", "RETURN next    ESC cancels    LEFT/RIGHT HOME END move    INS blank", e, false, "", vis);
         } else {
             le_init(&e, "192.168.2.", 15, "");
-            set_txt(we_title, hc_wifi_net_set_name(NS_IP));
-            set_txt(we_sub, "Static IP, used when DHCP is disabled");
-            set_txt(we_keys, "RETURN saves    ESC cancels    LEFT/RIGHT HOME END move    INS blank");
+            trx_entry_head(&we, hc_wifi_net_set_name(NS_IP), "Static IP, used when DHCP is disabled", "RETURN saves    ESC cancels    LEFT/RIGHT HOME END move    INS blank");
             hc_wifi_entry_make(&en, hc_wifi_net_set_name(NS_IP), "Static IP, used when DHCP is disabled", "RETURN saves    ESC cancels    LEFT/RIGHT HOME END move    INS blank", e, false, hc_wifi_check_ipv4(e.buf), vis);
         }
         we_draw(en);
@@ -6121,35 +5603,35 @@ int hostui_test_fm_page(char *out, int max)
         n += snprintf(out + n, max - n, "l%d=%s|", i, fm_last.line[i]);
     }
     n += snprintf(out + n, max - n, "input=%d:%s|msg=%s|pct=%s|bar=%d|hint=%s|open=%d|foot=%s", (int)fm_last.input, fm_last.typed, fm_last.msg, fm_last.pct, fm_last.bar,
-                  fm_last.hint, (int)(fm_root && !lv_obj_has_flag(fm_root, LV_OBJ_FLAG_HIDDEN)), lv_label_get_text(foot_label));
+                  fm_last.hint, (int)(fm.root && !lv_obj_has_flag(fm.root, LV_OBJ_FLAG_HIDDEN)), lv_label_get_text(foot_label));
     return n;
 }
 // D11: where the scrim and the page are on the screen (x, y, w, h each), after a refresh
 void hostui_test_fm_geom(int *scrim, int *box_)
 {
     lv_area_t a;
-    lv_obj_get_coords(fm_root, &a);
+    lv_obj_get_coords(fm.root, &a);
     scrim[0] = a.x1; scrim[1] = a.y1; scrim[2] = a.x2 - a.x1 + 1; scrim[3] = a.y2 - a.y1 + 1;
-    lv_obj_get_coords(fm_box, &a);
+    lv_obj_get_coords(fm.box, &a);
     box_[0] = a.x1; box_[1] = a.y1; box_[2] = a.x2 - a.x1 + 1; box_[3] = a.y2 - a.y1 + 1;
 }
 // T152 D10: the key line inside the page: its text, its top, the bottom of what stands above it, the page's bottom (screen y; false = no key line shown)
 bool hostui_test_fm_key(char *text, int max, int *key_y, int *above_y2, int *box_y2)
 {
-    if (!fm_key || lv_obj_has_flag(fm_key, LV_OBJ_FLAG_HIDDEN)) {
+    if (!fm.key || lv_obj_has_flag(fm.key, LV_OBJ_FLAG_HIDDEN)) {
         return false;
     }
     lv_area_t a, k;
-    lv_obj_get_coords(fm_key, &k);
-    lv_obj_get_coords(fm_box, &a);
-    snprintf(text, max, "%s", lv_label_get_text(fm_key));
+    lv_obj_get_coords(fm.key, &k);
+    lv_obj_get_coords(fm.box, &a);
+    snprintf(text, max, "%s", lv_label_get_text(fm.key));
     *key_y = k.y1;
     *box_y2 = a.y2;
     int up = a.y1;
-    for (uint32_t i = 0; i < lv_obj_get_child_count(fm_box); i++) {
-        lv_obj_t *c = lv_obj_get_child(fm_box, i);
+    for (uint32_t i = 0; i < lv_obj_get_child_count(fm.box); i++) {
+        lv_obj_t *c = lv_obj_get_child(fm.box, i);
         lv_area_t ca;
-        if (c == fm_key || lv_obj_has_flag(c, LV_OBJ_FLAG_HIDDEN) || (lv_obj_check_type(c, &lv_label_class) && !lv_label_get_text(c)[0])) {
+        if (c == fm.key || lv_obj_has_flag(c, LV_OBJ_FLAG_HIDDEN) || (lv_obj_check_type(c, &lv_label_class) && !lv_label_get_text(c)[0])) {
             continue;
         }
         lv_obj_get_coords(c, &ca);
@@ -6218,7 +5700,7 @@ bool hostui_test_pm_geo(int which, int *x1, int *y1, int *x2, int *y2)
 // S9: the settings page's rectangles for the render bench: row i (which >= 0), the info text (-1), the note (-2), the page (-3); false when the object or a parent is hidden. The text of -1 / -2 through hostui_test_set_text.
 bool hostui_test_set_geo(int which, int *x1, int *y1, int *x2, int *y2)
 {
-    lv_obj_t *o = which == -1 ? s_help : which == -2 ? s_note : which == -3 ? (s_box[0] ? lv_obj_get_parent(s_box[0]) : NULL) : (which >= 0 && which < SET_SLOTS) ? s_box[which] : NULL;
+    lv_obj_t *o = which == -1 ? s_help.help : which == -2 ? s_help.note : which == -3 ? (s_row[0].box ? lv_obj_get_parent(s_row[0].box) : NULL) : (which >= 0 && which < SET_SLOTS) ? s_row[which].box : NULL;
     if (!o) {
         return false;
     }
@@ -6233,17 +5715,39 @@ bool hostui_test_set_geo(int which, int *x1, int *y1, int *x2, int *y2)
     *x1 = a.x1; *y1 = a.y1; *x2 = a.x2; *y2 = a.y2;
     return true;
 }
-const char *hostui_test_set_text(int which) { return which == -1 ? lv_label_get_text(s_help) : which == -2 ? lv_label_get_text(s_note) : ""; }
+// T305 (third review): row i's name label (which 0) or value label (1) against its box, for the render bench: the label's rectangle (lab: x1, y1, x2, y2), the
+// box's (bx), the box's border width, and whether the label is drawn over every bar of the row's selection frame (a later child of the box); false when the
+// row is hidden.
+bool hostui_test_set_label(int i, int which, int lab[4], int bx[4], int *bw, bool *over_marks)
+{
+    int x1, y1, x2, y2;
+    if (i < 0 || i >= SET_SLOTS || !hostui_test_set_geo(i, &x1, &y1, &x2, &y2)) {
+        return false;
+    }
+    lv_obj_t *l = which ? s_row[i].val : s_row[i].name;
+    lv_obj_update_layout(l);
+    lv_area_t a;
+    lv_obj_get_coords(l, &a);
+    lab[0] = a.x1; lab[1] = a.y1; lab[2] = a.x2; lab[3] = a.y2;
+    bx[0] = x1; bx[1] = y1; bx[2] = x2; bx[3] = y2;
+    *bw = lv_obj_get_style_border_width(s_row[i].box, LV_PART_MAIN);
+    *over_marks = true;
+    for (int m = 0; m < 4; m++) {
+        *over_marks = *over_marks && lv_obj_get_index(l) > lv_obj_get_index(s_row[i].mk[m]);
+    }
+    return true;
+}
+const char *hostui_test_set_text(int which) { return which == -1 ? lv_label_get_text(s_help.help) : which == -2 ? lv_label_get_text(s_help.note) : ""; }
 void hostui_test_pump(void) { web_pump(); picture_tick(); apply_updates(); lv_refr_now(NULL); }
 // The browser's rows as the person reads them: "name|size" per visible row.
 int hostui_test_browse_rows(char *out, int max)
 {
     int n = 0;
     for (int i = 0; i < BROWS; i++) {
-        if (lv_obj_has_flag(b_name[i], LV_OBJ_FLAG_HIDDEN)) {
+        if (lv_obj_has_flag(bw.name[i], LV_OBJ_FLAG_HIDDEN)) {
             continue;
         }
-        n += snprintf(out + n, max - n, "%s%s|%s\n", lv_label_get_text(b_mark[i]), lv_label_get_text(b_name[i]), lv_label_get_text(b_size[i]));
+        n += snprintf(out + n, max - n, "%s%s|%s\n", lv_label_get_text(bw.mark[i]), lv_label_get_text(bw.name[i]), lv_label_get_text(bw.size[i]));
     }
     return n;
 }
@@ -6282,14 +5786,14 @@ void hostui_test(int v, int sel_, int browse_sel, bool start)
 // Is the folder title in the font of the rest of the view (the photo of 2026-10-22 had it in a 16 px pixel font)?
 bool hostui_test_path_font_is_ui(void)
 {
-    return lv_obj_get_style_text_font(b_path, LV_PART_MAIN) == lv_obj_get_style_text_font(r_title, LV_PART_MAIN) &&
-           lv_obj_get_style_text_font(b_path, LV_PART_MAIN) == F_TEXT;
+    return lv_obj_get_style_text_font(bw.path, LV_PART_MAIN) == lv_obj_get_style_text_font(bw.title, LV_PART_MAIN) &&
+           lv_obj_get_style_text_font(bw.path, LV_PART_MAIN) == F_TEXT;
 }
 // Lines the hint under the manifest takes (the photo of 2026-10-22 had two long keys wrap into three).
 int hostui_test_msg_lines(void)
 {
-    lv_obj_update_layout(r_msg);
-    return (int)lv_obj_get_height(r_msg) / (int)lv_font_get_line_height(lv_obj_get_style_text_font(r_msg, LV_PART_MAIN));
+    lv_obj_update_layout(bw.msg);
+    return (int)lv_obj_get_height(bw.msg) / (int)lv_font_get_line_height(lv_obj_get_style_text_font(bw.msg, LV_PART_MAIN));
 }
 // The Add core view on `path` (selection 0).
 void hostui_test_browse_at(const char *path)

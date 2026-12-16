@@ -248,3 +248,13 @@ Scenario: S6 trx64u.cor from their pre-release
 - Checked here from the release: `trx64u.cor` sha256 3b3faa45...f98936, 3,929,609 bytes; `trex_crt.u2a` 4992891b...4c353c76, 89,045 bytes
   (unchanged); both equal `SHA256SUMS` and `manifest.json` (version 0.4.0). `tools/cor_pack.py check` rc 0 (name `TRX64U`, version 0.4.0).
   `tools/check_public_tree.py --files trx64u.cor`, with and without `--allow-trx`: clean (no window of a private file, T285 D3).
+
+### 2026-12-15: the trx64u pin takes `fw-v0.4.2-1157c2e3`
+
+- 0.3.3 shipped with `fw-v0.4.1-90ca62e6` (pin commit f2c48e038, Alex 2026-12-14: "Beide hoch").
+- TRX64-Ultimate's session handed over their release v0.4.2 (commit `1157c2e3`, pre-release `fw-v0.4.2-1157c2e3`). Bitstream and app are the
+  same as 0.4.1; only the version string changed (their U38). Their registry run 49443075909 opened registry PR #15 (U39).
+  Alex 2026-12-15: "Ja. Mach das so." (the pin moves to 0.4.2 for the next MultiCore release).
+- Checked here from the release: `trx64u.cor` sha256 6da82473...9240ef80, 3,961,201 bytes; `trex_crt.u2a` 4992891b...4c353c76, 89,045 bytes
+  (unchanged); both equal `SHA256SUMS` and GitHub's digests. `tools/cor_pack.py check` rc 0 (name `TRX64U`, version 0.4.2).
+  `tools/check_public_tree.py --allow-trx --files`: clean.

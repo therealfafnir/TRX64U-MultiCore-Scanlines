@@ -87,7 +87,7 @@ controls (T174 D5.4) only where a flash/SD write is the point (S1, S8, S9).
   T148):** `configs/` lives in the core folder the core app makes at every start; only a read-only medium or a JTAG start without a .cor
   has none, and then there are no configs (no flash fallback). `corefolder_ensure` also makes `configs/`.
 - **D11 (Alex, 2026-11-10, Q9: "Passt"):** at most 16 configs per core, a name of up to 32 characters (fits D7's `config[48]`), 8 rows
-  visible in the overlay, the rest scrolls.
+  visible in the overlay, the rest scrolls. (Raised to 64 configs per core by T307 D5, 2026-12-13.)
 - **D12 (Alex, 2026-11-10, Q10: "A"):** a config whose medium is missing starts anyway: that drive stays empty and a message names the
   missing file; the config itself is not changed by it.
 - **D13 (Alex, 2026-11-10, Q11: "also in F3 ... in F5 one should also be able to pick/set the config apart from the default, shouldn't

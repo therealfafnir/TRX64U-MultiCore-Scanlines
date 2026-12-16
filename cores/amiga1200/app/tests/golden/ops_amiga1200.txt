@@ -21,6 +21,7 @@ op	media.flush_for_core
 op	media.persist_apply	value:int:0:1:0:
 op	config.save	name:string:0:0:32:
 op	config.load	name:string:0:0:32:
+op	config.load_job	name:string:0:0:32:	next:bool:0:1:0:	token:int:0:2147483647:0:
 op	picture.apply	value:int:0:10:0:
 op	analog.apply	value:int:0:3:0:
 op	avcolour.apply	value:int:0:2:0:
@@ -32,6 +33,8 @@ op	volume.apply	value:int:0:40:0:
 op	volume.change	value:int:-2:2:0:
 op	tone.apply	value:int:0:2:0:
 op	hotkeys.apply	value:int:0:65:0:
+op	board.power_cycle
+op	board.power_off
 op	home.apply	value:int:-2000:2000:0:
 op	base.joystick	value:int:0:16:0:
 op	base.mouse_mode	value:int:0:16:0:

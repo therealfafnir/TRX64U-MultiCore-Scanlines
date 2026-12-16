@@ -22,11 +22,13 @@ struct HcCfgOv {
     ConfigList l;
     char def[CONFIG_NAME_MAX + 1];                       // the default config of the entry ("" = none)
     bool fw;                                             // T271: a foreign firmware (.cfw/.ue2): no configs, and no safe-graphics row (nothing is handed over to it)
+    bool gideon;                                         // T304 D3, D4: a stock firmware (a large .cor of origin foreign or backup, a .cfw/.ue2): the last row is "Start with default settings"
     int np;                                              // T271 D12: the patch rows, after the configs: the registered .txp that fit the entry's bitstream, and the one that is its default but no longer fits
     uint8_t prow[HC_TXP_ROWS];                           // the patch's index in the registry
     bool pgrey[HC_TXP_ROWS];                             // D5: it no longer fits: greyed with its reason, neither starts nor is the default
     char pwhy[HC_TXP_ROWS][64];
-    int cur;                                             // 0 = "No config", 1..l.n = config cur-1, then the np patches, then (not for a foreign firmware) "Boot safe graphics mode" (T224 D1)
+    int cur;                                             // 0 = "No config" ("Start with its settings" for a firmware file, T304), 1..l.n = config cur-1, then the np patches, then (not for a foreign firmware) "Boot safe graphics mode" (T224 D1),
+                                                         // then (a stock firmware only) "Start with default settings" (T304 D3)
     int top;                                             // first visible row
     int ask;                                             // 1: delete is armed (the second DEL deletes)
     char msg[96];
@@ -59,7 +61,8 @@ const char *hc_cfgov_cur_name(void);                     // "" on "No config" an
 bool hc_cfgov_on_patch(void);                            // T271: the cursor is on a patch row
 void hc_cfgov_say(const char *msg, int tone);            // the overlay's message line
 bool hc_cfgov_patch_grey(void);                          // ... and it does not fit the entry's firmware any more
-bool hc_cfgov_on_safe(void);                             // T224 D1: the cursor is on the last row, "Boot safe graphics mode"
+bool hc_cfgov_on_safe(void);                             // T224 D1: the cursor is on the row "Boot safe graphics mode"
+bool hc_cfgov_on_defaults(void);                         // T304 D3: the cursor is on the row "Start with default settings" (a stock firmware only)
 // D: the config under the cursor becomes the default of the entry (again: no default); on "No config": no default. HCR_*-like: true when changed.
 bool hc_cfgov_default(void);
 // DEL: the first call arms, the second deletes the config under the cursor. Returns 1 armed, 2 deleted, 0 nothing (No config, or it failed: msg says why).

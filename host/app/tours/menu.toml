@@ -1,0 +1,82 @@
+# T299 P8 (carries P5): the tour of the boot menu. The person's own keys act (D5): F3 and A take a core into the menu (D11: the tour adds none
+# itself), A on F5 sets the auto core, RIGHT changes Boot behaviour. One file per tour (D13): a copy in /Flash/trx/tours/menu.toml replaces it.
+
+title = "Boot menu"
+
+[[step]]
+type = "mark"
+goto = "nav.menu"
+anchor = "row:sel"
+text = [
+  "Each row is a core you can start.",
+  "The circle is its state: green starts, yellow needs a check with R, red does not start.",
+  "RETURN starts the core; here RETURN goes on.",
+]
+
+[[step]]
+type = "mark"
+goto = "nav.menu"
+anchor = "part:config"
+text = [
+  "A config is a saved set of a core's settings, made in the core's menu.",
+  "A core with saved configs shows C; RIGHT opens them. No C on any row: no core has one yet.",
+]
+
+[[step]]
+type = "do"
+goto = "nav.menu"
+anchor = "nav:nav.browse"
+wait = ["nav.browse"]
+text = ["Press F3. The File Browser shows the files of the card and the USB stick."]
+
+[[step]]
+type = "do"
+goto = "browse:$corefile"
+anchor = "key:browse.add"
+wait = ["browse.add"]
+allow = ["cursor.up", "cursor.down"]
+text = [
+  "Each .cor here is a core; the cursor is on one that is not in the boot menu yet.",
+  "Press A to take it in (UP and DOWN pick another). When every core is in the boot menu already, RETURN goes on.",
+]
+
+[[step]]
+type = "do"
+anchor = "nav:nav.edit"
+wait = ["nav.edit"]
+text = ["Press F5. The Edit menu orders the boot menu; a core you took in is its last row."]
+
+[[step]]
+type = "do"
+goto = "nav.edit"
+anchor = "key:entry.default"
+wait = ["entry.default"]
+allow = ["cursor.up", "cursor.down"]
+text = [
+  "Pick a core with UP and DOWN and press A to make it the auto core.",
+  "It starts at power-on when Boot behaviour is Auto.",
+]
+
+[[step]]
+type = "mark"
+goto = "nav.edit"
+anchor = "part:auto"
+text = ["The auto core carries the auto tag. Where no row has it, no core is the auto core yet."]
+
+[[step]]
+type = "do"
+goto = "settings.boot"
+anchor = "item:settings.boot"
+wait = ["set.inc"]
+text = [
+  "Boot behaviour decides what happens at power-on, and RIGHT changes it.",
+  "Auto starts the auto core, Last the core you used last, Menu shows this menu.",
+]
+
+[[step]]
+type = "mark"
+text = ["Hold C= while you switch the board on to see the boot menu, whatever Boot behaviour says."]
+
+[[step]]
+type = "mark"
+text = ["C= + SPACE opens the search: it finds any page or row of the menu by its name."]

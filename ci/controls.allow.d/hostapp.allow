@@ -11,3 +11,4 @@ tests/hostapp/render/run\.sh : \$name   # flash - t137_ctl wrapper, called only 
 tests/hostapp/render/run\.sh : t229_(rewrite_identical|write_while_pending)   # flash - Flash:/menu.rows (T229 S7): an identical rows file is not written again, nothing is written while row units are pending
 tests/hostapp/run\.sh : txp_(ack_not_saved|ack_on_no)   # persistence - T271 D16: the answer yes is written to /Flash/trx/txp.cfg, an answer no remembers nothing
 tests/hostapp/run\.sh : txp_(hash_not_stored|delete_keeps_default)   # persistence - T271: the bitstream hash is stored in the boot.cfg entry; deleting a patch clears it as the default
+tests/hostapp/run_cfgseesaw\.sh : cs_(record_kept|record_stays|old_file_first)   # flash+persistence - T304 S6: the seesaw record goes before the config sectors are written and before another core is recorded; a settings file is replaced only when the new one is whole

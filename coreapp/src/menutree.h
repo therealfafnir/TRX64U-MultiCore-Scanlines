@@ -31,7 +31,11 @@ enum EntryKind {
     EK_DRIVE_MOUNT,     // T212 D5, in the drive list: mount from the Library (the Library opens on the slot's file types); `index` is the media slot
     EK_DRIVE_EJECT,     // T212 D5, in the drive list: eject the slot's medium
     EK_OPENS,           // T187 D2: a row that opens a page (a hidden tab of the same area); `index` is the descriptor setting whose value the row shows
-    EK_KEYS_HELP        // T228 D12, fixed, in F8 Support of every core: Keys and help - the viewer on the keys text (diag_text kind 5)
+    EK_KEYS_HELP,       // T228 D12, fixed, in F8 Support of every core: Keys and help - the viewer on the keys text (diag_text kind 5)
+    EK_POWER_CYCLE,     // T305, fixed, in F8 Actions of every core: Power cycle - asks, then the ESP32 control module switches the board off and on (power.h)
+    EK_POWER_OFF,       // T305, the same: Power off
+    EK_TOUR             // T299 D12, fixed, in F8 Support of a core that ships a tour (coretour.h): Menu tour - plays it again; MenuCtl inserts it (menu_insert_entry).
+                        // Last: the number of a kind is part of a row's UI service id ("fixed:<kind>:<label>", MenuCtl::item_ident) and of the cores' goldens
 };
 
 // What a tab shows of the descriptor (T104.1 D8: the description names, for each tab, the widget). Contributed nodes can join a tab of the kinds
@@ -66,6 +70,9 @@ struct FixedDef {
     const char *fail_text;
     bool closes;                    // the menu closes when it worked
     const char *confirm;            // RETURN first asks this (RETURN yes, <- no); null: it runs at once
+    // T305 (third review): an operation that waits (the ESP32 control module's answer): RETURN at the question puts this on the status line and the operation runs
+    // at the controller's next quiet pass (MenuCtl::pump), so the loop draws the line first; null: it runs on the RETURN
+    const char *wait;
 };
 // The definition of a fixed entry, null for a kind that has none.
 const FixedDef *menu_fixed(EntryKind kind, int variant);
@@ -144,11 +151,17 @@ struct MenuMerge;
 // rows is listed (a page of a chip that is not there); without it every page that has a row is built.
 typedef bool (*MenuVisFn)(void *user, const char *cond);
 void menu_build(const CoreDesc *d, MenuTree *t, bool return_host = true, bool reload_core = false, const MenuMerge *mm = 0, MenuVisFn vis = 0, void *vis_user = 0);
+// T305 review: the System tab's fixed row of `kind` (EK_POWER_CYCLE, EK_POWER_OFF) stands in the menu of this merge: false where the core's own tree has an op node
+// of its label in that tab with no `when_state` and no `hide` (menutree.cc core_has_row). One rule for both places: menu_build leaves the fixed row and the action's
+// hotkey row out by it, hk_map_of gives the action no key.
+bool menu_fixed_stands(const MenuMerge *mm, int kind);
 // The tree of a running core application: return_host, reload_core and the merge are the context's (the board, the .cor, the libraries).
 struct CoreCtx;
 void menu_build_for(const CoreCtx *c, MenuTree *t, MenuVisFn vis = 0, void *vis_user = 0);
 // Takes entry `i` of a tab out of the tree; the tabs behind it keep their entries (T228 DC1: MenuCtl drops a flat list's row whose `hide` holds).
 void menu_drop_entry(MenuTree *t, int area, int tab, int i);
+// T299 D12: an entry put in at index i of that tab (the entries behind it, and the tabs after it, move down); false when the tree is full.
+bool menu_insert_entry(MenuTree *t, int area, int tab, int i, EntryKind kind, const char *label, int index);
 
 // T187 D1, T239.3 D32: a block of rows of a tab, where a generic row lands in EVERY core, with or without a description record. A row the application adds to every
 // core (Picture, Scale, Smoothing, Volume, the hotkeys, Persist medium mounts, Home directory, Enter home on startup, the look, joystick and mouse of baseset.h) is named by what it does (its

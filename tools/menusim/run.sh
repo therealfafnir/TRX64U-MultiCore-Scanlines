@@ -7,6 +7,7 @@
 #   tools/menusim/run.sh <core> --keys K1,K2,... --stats FILE                                       headless: one line of figures per key (T239.3 P7; speed.sh runs it)
 #   tools/menusim/run.sh <core> --av ...                                                           the Analog row too (T259 P5: it is the gateware's, there is none here: off by default)
 #   tools/menusim/run.sh --host [--mode M] [--scale N] [--keys ... --shot out.png]                 the host application's menu
+#   tools/menusim/run.sh --host --keys K1,K2,... --steps FILE [--shots DIR]                         headless: every step's frame and state (same_host.sh, the host's A/B)
 #   tools/menusim/run.sh --tree DIR <core>|--host ...                                               the application of another tree (a worktree)
 #   tools/menusim/run.sh --list                                                                     the cores of the core table
 #
@@ -78,19 +79,52 @@ if [ -n "$HOST" ]; then
   # shellcheck source=/dev/null
   source "$ROOT/tests/hostapp/srclist.sh"
   hostapp_srcs
-  # the tree the host runs over, fresh each start: what a run writes (boot.cfg, the menu picture) does not carry into the next
-  rm -rf "$BD/host-tree" "$BD/host-tree_"*
-  mkdir -p "$BD"
-  python3 "$ROOT/tests/hostapp/render/mktree.py" "$BD/host-tree" > /dev/null
-  FW_SHA="$(python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$BD/host-tree_cv/Usb0/fw/vendor.ue2")"
+  # the tree the host runs over, fresh each start: what a run writes (boot.cfg, the menu picture) does not carry into the next. MENUSIM_HOST_DIR=DIR: made
+  # there instead of the build directory (same_host.sh: both trees run over the same path; a run of its own each, so two runs can go side by side)
+  HT="${MENUSIM_HOST_DIR:-$BD}/host-tree"
+  rm -rf "$HT" "$HT"_*
+  mkdir -p "$(dirname "$HT")"
+  python3 "$ROOT/tests/hostapp/render/mktree.py" "$HT" > /dev/null
+  # MENUSIM_FIXED_TIME=1 (same_host.sh): every file of the trees gets one modification time, and boot.cfg's stored mtimes are that time, so nothing of a
+  # run depends on the second mktree.py ran in
+  if [ -n "${MENUSIM_FIXED_TIME:-}" ]; then
+    python3 -I - "$HT" <<'PY'
+import os, sys, glob
+T = 1793368800                                                  # 2026-10-30 14:00:00 UTC, the rig's FAT time day
+base = sys.argv[1]
+for tree in [base] + sorted(glob.glob(base + "_*")):
+    cfg = os.path.join(tree, "Flash", "boot.cfg")
+    if os.path.exists(cfg):
+        out = []
+        for line in open(cfg, encoding="latin-1").read().split("\n"):
+            if line.startswith("core="):
+                f = line.split("|")
+                if len(f) >= 5 and f[4].isdigit() and f[4] != "0":
+                    f[4] = str(T)
+                line = "|".join(f)
+            out.append(line)
+        open(cfg, "w", encoding="latin-1").write("\n".join(out))
+    for d, dirs, files in os.walk(tree):
+        for n in files + dirs:
+            os.utime(os.path.join(d, n), (T, T), follow_symlinks=False)
+    os.utime(tree, (T, T))
+PY
+  fi
+  FW_SHA="$(python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$HT""_cv/Usb0/fw/vendor.ue2")"
+  # MENUSIM_NO_BUILD=1 (same_host.sh, after its one build run per tree): the program as built, so runs side by side do not race in one build directory
+  if [ -z "${MENUSIM_NO_BUILD:-}" ] || [ ! -x "$BD/hostsim/hostsim" ]; then
   mkdir -p "$BD/hostsim/conf"
   cmp -s "$HB/lv_conf.h" "$BD/hostsim/conf/lv_conf.h" || cp "$HB/lv_conf.h" "$BD/hostsim/conf/lv_conf.h"
   OBJS="$(nice -n 15 "$LVSH" "$L" "$HB/lv_conf.h")"
   gen hostsim "$TOOL/tools/menusim/hostsim.cc" \
     "$HOST_DEFS -O0 -g -DHOSTAPP_FLASH_LOCK=1 -DFW_TEST_SHA=$FW_SHA -I$BD/hostsim/conf -I$ROOT/tests/hostapp/render/stub $HOST_INCS -I$ROOT/tests/hostapp -MMD -MP" \
-    "$H/hostui.cc $H/discover.cc $H/cfw.cc $H/cfwicon.cc $HOST_SRCS" "$OBJS"
-  # MENUSIM_HOST_TREE=txp|nosd|cv|...: the sibling tree mktree.py makes (<root>_<name>): T271 shows its screens over the tree of the app patches
-  exec "$BD/hostsim/hostsim" --tree "$BD/host-tree${MENUSIM_HOST_TREE:+_$MENUSIM_HOST_TREE}" ${args[@]+"${args[@]}"}
+    "${HOSTSIM_UI_SRCS:-$H/hostui.cc $H/discover.cc $H/cfw.cc $H/cfwicon.cc} $HOST_SRCS" "$OBJS"
+  fi
+  # (HOSTSIM_UI_SRCS: a tree whose tests/hostapp/srclist.sh sets it names the sources of its screens itself; the default is the four the render bench's negative controls replace)
+  # MENUSIM_HOST_TREE=txp|nosd|cv|...: the sibling tree mktree.py makes (<root>_<name>): T271 shows its screens over the tree of the app patches.
+  # %T in an argument is the trees' base path (--edid %T_wiz/edid60.bin)
+  for i in ${args[@]+"${!args[@]}"}; do args[$i]="${args[$i]//%T/$HT}"; done
+  exec "$BD/hostsim/hostsim" --tree "$HT${MENUSIM_HOST_TREE:+_$MENUSIM_HOST_TREE}" ${args[@]+"${args[@]}"}
 fi
 
 # The tree's own source list; a tree older than T236 (no srclist.sh) gets this tool's, with APPDIRS and NOT_HERE read from its bench.

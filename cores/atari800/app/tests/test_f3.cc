@@ -659,14 +659,20 @@ int main()
         p.m->note_first(f);                                        // the screen follows: its window now starts at 4
         p.m->key(KEY_PAGEDOWN);                                    // the same page as '+'
         const int s2 = p.m->selected();
-        int want2 = want, f2 = f;
+        int want2 = s1, f2 = f;                                    // the model from the real selection (a heading under the first target moved it on)
         listwin_page(&want2, &f2, n, 4, 1);
-        CHECK(s2 >= want2 && s2 <= want2 + 1);
+        while (want2 < n - 1 && p.m->heading(want2)) {
+            want2++;                                               // a heading takes no focus: the next row (T305 2026-12-14: the F8 rows of today put two headings in a row)
+        }
+        CHECK_EQ(s2, want2);
         CHECK(s2 > s1);
         CHECK_EQ(p.m->page_first(), f2);
         p.m->note_first(f2);
         p.m->key('-');
-        CHECK_EQ(p.m->page_first(), f2 - 4 > 0 ? f2 - 4 : 0);
+        int sb = s2, fb = f2;                                      // MenuCtl::page: the drawn window first holds the selection inside its margin, then it pages
+        listwin_fix(sb, n, 4, &fb);
+        listwin_page(&sb, &fb, n, 4, -1);
+        CHECK_EQ(p.m->page_first(), fb);
         CHECK(p.m->selected() < s2);
         p.m->note_paged(false);                                    // a list that fits: the bare keys are the volume again
         const int s3 = p.m->selected();

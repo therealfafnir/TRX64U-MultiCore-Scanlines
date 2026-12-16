@@ -3,7 +3,9 @@
 // in miniature (same FTP item: id 0x24, "FTP File Service", Disabled / Enabled, default Enabled).
 #include "hostcfg.h"
 #include "hostsetup.h"
+#include "cfgfile.h"
 #include "init_function.h"
+#include "gitinfo.h"
 #include "filemanager.h"
 #include <stdio.h>
 #include <unistd.h>
@@ -233,7 +235,7 @@ int main()
         printf("T294 D20 [Setup]: a recovery boot made the file: the next normal boot is due once, then not\n");
         drop_host_stores(cm);
     }
-    // T294 D9, D20: an update of an installed host (0.3.1 wrote host.cfg, without [Setup]) reads none: not due; the file is not changed by asking
+    // T294 D9, D20 / T299 D15.1: a host.cfg of 0.3.1 (no [Setup]) is another version than the running host's: the update flow is due, the file says so and holds the version
     {
         ConfigManager *cm = ConfigManager::getConfigManager();
         set_file("[Video]\nMode=From the screen\nSystem=PAL 50 Hz\n");
@@ -241,23 +243,118 @@ int main()
         hostcfg_install(&memio);
         int w0 = fwrites;
         InitFunction::executeAll();
-        CHECK(!hs_wizard_due());
-        CHECK(fwrites == w0 && !has("[Setup]"));                          // a store without its section in an existing file: its defaults, nothing written
+        CHECK(hs_wizard_due() && hs_wizard_occasion() == 2);
+        CHECK(fwrites == w0 + 1 && has("Wizard=update") && has("Version=" APP_VERSION_STRING));
         drop_host_stores(cm);
-        printf("T294 D9 [Setup]: an update (host.cfg of 0.3.1, no [Setup]): not due\n");
+        printf("T294 D9 / T299 D15.1 [Setup]: host.cfg of 0.3.1 (no [Setup]): the update flow is due, the version stored\n");
     }
-    // T294 D20: Wizard=update (T299 sets it, from 0.3.3): nothing is shown in 0.3.2 and the value is kept
+    // T299 S2: Wizard=update is the update flow's occasion: due, asking writes nothing, the mark makes it none, the next start has nothing due
     {
         ConfigManager *cm = ConfigManager::getConfigManager();
-        set_file("[Video]\nSystem=PAL 50 Hz\n\n[Setup]\nWizard=update\n");
+        set_file("[Video]\nSystem=PAL 50 Hz\n\n[Setup]\nWizard=update\nVersion=" APP_VERSION_STRING "\n");
         read_err = 0;
         hostcfg_install(&memio);
         int w0 = fwrites;
         InitFunction::executeAll();
-        CHECK(!hs_wizard_due());
+        CHECK(hs_wizard_due() && hs_wizard_occasion() == 2);
         CHECK(fwrites == w0 && has("Wizard=update"));
+        CHECK(hs_wizard_mark());
+        CHECK(!hs_wizard_due() && hs_wizard_occasion() == 0 && has("Wizard=none"));
         drop_host_stores(cm);
-        printf("T294 D20 [Setup]: Wizard=update: not due, kept\n");
+        printf("T299 S2 [Setup]: Wizard=update: due (the update occasion), marked none, not due at the next start\n");
+    }
+    // T299 D15: the updater's step after an update of an installed host (update_trx.cc mark_update_occasion: cfgfile_set on the host.cfg it read; its copy of
+    // cfgfile.cc is this file): Wizard=update, every other line kept; the host's next start has the update occasion due, its direct phase marks none before the
+    // update flow plays, the start after that has nothing due. A host.cfg of 0.3.2 (its wizard marked none) and one of 0.3.1 (no [Setup]).
+    {
+        ConfigManager *cm = ConfigManager::getConfigManager();
+        const char *before[2] = { "[Video]\nSystem=PAL 50 Hz\n\n[Setup]\nWizard=none\n\n[Start]\nCore program=Flash\n", "[Video]\nSystem=PAL 50 Hz\n" };
+        for (int k = 0; k < 2; k++) {
+            set_file(before[k]);
+            CHECK(cfgfile_set(file, &flen, HOSTCFG_MAX, "Setup", "Wizard", "update"));
+            CHECK(has("[Setup]\nWizard=update\n") && !has("Wizard=none") && has("[Video]\nSystem=PAL 50 Hz\n") && (k == 1 || has("[Start]\nCore program=Flash\n")));
+            read_err = 0;
+            hostcfg_install(&memio);                                     // the first start after the update
+            InitFunction::executeAll();
+            CHECK(hs_wizard_due() && hs_wizard_occasion() == 2);
+            CHECK(hs_wizard_mark());                                     // the direct phase, before the update flow plays (S2)
+            drop_host_stores(cm);
+            hostcfg_install(&memio);                                     // the start after it
+            InitFunction::executeAll();
+            CHECK(!hs_wizard_due() && has("Wizard=none"));
+            drop_host_stores(cm);
+            printf("T299 D15 updater: %s: Wizard=update set, due once (the update occasion), then none\n", k ? "host.cfg of 0.3.1 (no [Setup])" : "host.cfg of 0.3.2");
+        }
+        // the host's own .txu install (host_core_flow.cc, env.updated = hs_wizard_mark_update) on a running host whose wizard was marked none
+        set_file("[Video]\nSystem=PAL 50 Hz\n\n[Setup]\nWizard=none\nVersion=" APP_VERSION_STRING "\n");
+        hostcfg_install(&memio);
+        InitFunction::executeAll();
+        CHECK(!hs_wizard_due());
+        CHECK(hs_wizard_mark_update() && has("Wizard=update") && has("System=PAL 50 Hz"));
+        drop_host_stores(cm);
+        hostcfg_install(&memio);                                         // the restart after the update
+        InitFunction::executeAll();
+        CHECK(hs_wizard_due() && hs_wizard_occasion() == 2);
+        CHECK(hs_wizard_mark());
+        drop_host_stores(cm);
+        hostcfg_install(&memio);
+        InitFunction::executeAll();
+        CHECK(!hs_wizard_due());
+        drop_host_stores(cm);
+        printf("T299 D15 .txu install: Wizard=update written by the host, due once at the restart, then none\n");
+    }
+    // T299 D15.1: the host checks itself. [Setup] Version is the host application that ran last; a boot that finds another one (none at all: 0.3.2 or older; a
+    // build stamp that differs) writes Wizard=update and the version, the boot after it finds nothing due; a new file is not an update; an update mark stays
+    {
+        ConfigManager *cm = ConfigManager::getConfigManager();
+        char buf[400];
+        // no host.cfg: a new installation, the setup wizard (new), not the update flow; the version is stored with it
+        flen = -1; read_err = 0;
+        hostcfg_install(&memio);
+        InitFunction::executeAll();
+        CHECK(hs_wizard_due() && hs_wizard_occasion() == 1 && has("Wizard=new") && has("Version=" APP_VERSION_STRING));
+        drop_host_stores(cm);
+        // host.cfg without Version (0.3.2), Wizard none: update, once
+        set_file("[Setup]\nWizard=none\n");
+        hostcfg_install(&memio);
+        InitFunction::executeAll();
+        CHECK(hs_wizard_due() && hs_wizard_occasion() == 2 && has("Wizard=update") && has("Version=" APP_VERSION_STRING));
+        CHECK(hs_wizard_mark());
+        drop_host_stores(cm);
+        hostcfg_install(&memio);
+        InitFunction::executeAll();
+        CHECK(!hs_wizard_due() && has("Wizard=none"));
+        drop_host_stores(cm);
+        // another version, and the same version with another build stamp
+        const char *other[2] = { "0.3.2", APP_VERSION_STRING "0" };
+        for (int k = 0; k < 2; k++) {
+            snprintf(buf, sizeof(buf), "[Setup]\nWizard=none\nVersion=%s\n", other[k]);
+            set_file(buf);
+            hostcfg_install(&memio);
+            InitFunction::executeAll();
+            CHECK(hs_wizard_due() && hs_wizard_occasion() == 2 && has("Version=" APP_VERSION_STRING "\n"));
+            drop_host_stores(cm);
+        }
+        // the same version: nothing due, nothing written
+        snprintf(buf, sizeof(buf), "[Setup]\nWizard=none\nVersion=%s\n", APP_VERSION_STRING);
+        set_file(buf);
+        hostcfg_install(&memio);
+        int w0 = fwrites;
+        InitFunction::executeAll();
+        CHECK(!hs_wizard_due() && fwrites == w0);
+        drop_host_stores(cm);
+        // the updater's mark already there, another version: stays update, the flow plays once
+        set_file("[Setup]\nWizard=update\nVersion=0.3.2\n");
+        hostcfg_install(&memio);
+        InitFunction::executeAll();
+        CHECK(hs_wizard_due() && hs_wizard_occasion() == 2 && has("Wizard=update"));
+        CHECK(hs_wizard_mark());
+        drop_host_stores(cm);
+        hostcfg_install(&memio);
+        InitFunction::executeAll();
+        CHECK(!hs_wizard_due());
+        drop_host_stores(cm);
+        printf("T299 D15.1 [Setup] Version: new file not an update; no Version, other version, other build stamp: update once; same version: nothing; update mark kept\n");
     }
     // review S1: a new installation whose host.cfg cannot be written: the mark does not land and says so (direct_phase then takes no first start), and the next
     // start is "new" again with no mark either - so the mark's answer, not the file, keeps the auto core starting
@@ -298,11 +395,10 @@ int main()
         CHECK(!hs_app_flash_set(false) && hs_app_flash());              // not saved: not applied either
         write_err = 0;
         drop_host_stores(cm);
-        set_file("[Video]\nSystem=PAL 50 Hz\n");                          // an update from 0.3.1: no [Start], the default, nothing written
+        set_file("[Video]\nSystem=PAL 50 Hz\n");                          // an update from 0.3.1: no [Start], the default, no [Start] written
         hostcfg_install(&memio);
-        int w0 = fwrites;
         InitFunction::executeAll();
-        CHECK(!hs_app_flash() && fwrites == w0);
+        CHECK(!hs_app_flash() && !has("[Start]"));                        // (the file is written once: [Setup] Version, T299 D15.1)
         drop_host_stores(cm);
         printf("T297 D16 [Start]: Core program SD card by default, Flash read back, a failed write keeps the value\n");
     }

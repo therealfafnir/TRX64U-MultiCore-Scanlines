@@ -157,7 +157,7 @@ An entry that calls an operation fills its arguments with `OpBind` records: `B_F
 address the person typed, `FileAction::ask`), `B_TEXT` (a name, `Task::ask`). Every argument is bound exactly once.
 
 The base registers itself, so a descriptor can name them without registering anything: `machine.cold_reset`, `machine.warm_reset`, `machine.reload_roms`,
-`machine.restart` (`boot.cc`), `settings.*`, `menu.browse`, `app.open`, `picture.apply`, `scale.apply`, `smooth.apply`, `follow.apply`, `volume.apply`,
+`machine.restart` (`boot.cc`), `board.power_cycle`, `board.power_off` (`power.cc`, T305), `settings.*`, `menu.browse`, `app.open`, `picture.apply`, `scale.apply`, `smooth.apply`, `follow.apply`, `volume.apply`,
 `tone.apply`, `pad.*` and `led.load` (`engines.cc`). Not the base's: `disk.create` is registered by the library `newdisk` for a core whose caps name
 `floppy` or `sio` (SDK: `api.md` 9.5.13), so an app whose TOML B does not link `newdisk` has no such operation; the memory operations
 `machine.read_mem` and `machine.write_mem` are the macro `MEM_OPS` (`memops.h`) that a core's own contributor calls (`cores/atari800/app/lib/atari800.cc`; trx64u
@@ -264,7 +264,8 @@ static const FileType filetypes[2 + CBM1541_NFILETYPES] = {
 ```
 
 - `FileAction` may `ask` for a 16-bit address first (`ask_off` = the offset of the file's own load address, so RETURN alone takes it), may be restricted by
-  `size_in`, and has a `key` letter for the action sheet (the same letters in the host and every core).
+  `size_in`, and has a `key` letter for the action sheet (the same letters in the host and every core). `job` (T312, base 4.2) makes it the menu's job: the
+  operation is called again while it answers `more` (`CoreCtx::job_step`), the row says `Loading <file>` with the percentage, <- cancels; not with `ask`, `repeat_op` or `show`.
 - `FileType::inner_ext`/`inner` make a disk image a folder: the browser lists the files inside and offers `inner` actions (`menu.browse` enters the image).
 - `Task` is an entry of the *Actions* area: `{ "Reset", "machine.cold_reset", 0, 0, true }`. `ask` prompts for a name; `pick_dir` first opens a folder browser
   and runs the operation in steps with a progress display (`CoreCtx::job_step`; `newdisk.cc` is the pattern).
@@ -381,6 +382,19 @@ sequence `WBSTAR := 0; IPROG`: the FPGA reconfigures from flash address 0 (the h
 whose bitstream has the loader: `c64_basic` has one since D37 (block `icap`, no `partition`), so trx64u offers the row when the host started it and not
 when it runs standalone at flash 0x0. On a bitstream without the loader (a stock firmware) the way back is a power cycle. The same call is offered on the
 held page of a core that cannot be started (`held_offers_return`).
+
+**Power cycle, Power off.** *System, Power cycle* and *System, Power off* (`EK_POWER_CYCLE`, `EK_POWER_OFF`, T305) are fixed entries of every core, after
+*Return to host menu*. RETURN asks (`FixedDef::confirm`: "Power cycle?", "Power off?"); a second RETURN runs `board.power_cycle` or `board.power_off`
+(`power.cc`): CMD_IDENTIFY with a wait of 500 ms (no answer: nothing is sent, the status line says so; the second RETURN only puts the FixedDef's `wait` line
+`Checking the ESP32 control module...` on the status line, and `MenuCtl::pump` runs the operation at the next quiet pass, after the loop drew it), `media_writeback` (`WB_WHY_POWER`; a medium that
+cannot be written back keeps the board on), then the ESP32 command (0x13 reboot, 0x0F power off) through the function `run.cc` attaches
+(`power_attach(hw_esp32_rpc)`), without waiting for an answer. ESC or any other key runs nothing. Every fixed row of the System tab is added through
+`add_fixed` (`menutree.cc`): a row whose label a node of the core already has in that tab is left out (TRX64-Ultimate's own `Power cycle`, `Power off`);
+only a node of the row's kind counts (an op node for an action row, a state node for a status line) and only one with no `when_state` and no `hide`.
+`menu_fixed_stands` asks the same rule for the two system actions: where their F8 row is left out, `menu_build` drops their hotkey row and `hk_map_of`
+gives them no key.
+Both are rows of the Hotkeys page too (`Hotkey power cycle`, `Hotkey power off`, no default key, outside the descriptor's record: `HkMap::sys`); their key
+sets `CoreCtx::want_ask`, the run loop opens the menu and `MenuCtl::take_ask` puts the row's question up.
 
 ## 8. The register window (the contract between app and core)
 

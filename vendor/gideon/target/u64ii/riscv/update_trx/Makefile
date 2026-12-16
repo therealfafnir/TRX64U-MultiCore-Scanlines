@@ -101,7 +101,8 @@ SRCS_CC	 =  u64ii_init.cc \
 			usb_hub.cc \
 			usb_hid.cc \
 			\
-			update_trx.cc
+			update_trx.cc \
+			cfgfile.cc
 
 VPATH +=	.
 VPATH +=	$(PATH_SW)/FreeRTOS/Source/portable/risc-v

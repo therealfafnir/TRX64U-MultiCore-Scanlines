@@ -1,0 +1,14 @@
+# T239.6 D17, same_host.sh: F5, the Edit menu and its rename panel.
+edit_start: F5
+edit_last_row: F5,DOWN*12,UP
+edit_move: F5,DOWN,+,+,-,=,DOWN*3,-,F1
+edit_default: F5,DOWN*2,A,F1
+edit_remove: F5,DOWN*4,DEL,DEL,F1
+edit_remove_cancel: F5,DOWN,DEL,DOWN,DEL,BACK,F1
+edit_rename: F5,DOWN,C,BACK*3,'New',RETURN,F1
+edit_rename_cancel: F5,C,'x',ESC
+edit_rename_empty: F5,C,HOME,DEL*40,RETURN,ESC
+edit_rename_long: F5,C,END,'-a-very-long-name-that-goes-on-and-on-and-on',RETURN,F1
+edit_defcfg: tree=cfgpg :: F5,RIGHT,RIGHT,RIGHT,LEFT,F1,RIGHT
+edit_paging: tree=edpg :: F5,PGDN,PGDN,PGUP,+,-,DOWN*19,UP
+edit_stock: tree=t304 :: F5,RIGHT,RIGHT,DOWN,RIGHT,DOWN,RIGHT

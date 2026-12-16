@@ -13,6 +13,9 @@
 // true = the request was sent (the board is about to lose its power); false = it was not, *why says why (static text)
 bool esp_power_cycle(const char **why);
 
+// T305 D1: the same through CMD_MACHINE_OFF (Gideon's wifi_machine_off, the call of his U64 II updater): the board is switched off; same result as above
+bool esp_power_off(const char **why);
+
 // T271 D2: the version the module reports (CMD_IDENTIFY), the one a .txp is compared with; false: it did not answer
 bool esp_module_version(uint16_t *major, uint16_t *minor);
 

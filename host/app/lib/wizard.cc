@@ -1,5 +1,7 @@
 // The setup wizard's pure parts (wizard.h, T294).
 #include "wizard.h"
+#include "host_core.h"
+#include "hostdecl.h"
 #include <stdlib.h>
 #include "corefolder.h"
 #include "cfgfile.h"
@@ -7,327 +9,236 @@
 #include <string.h>
 #include <strings.h>
 
-static const char g_default_flow[] =
+// T299: the built-in flows and tours (tools/gen_wizflow.py: host/app/wizardFlow.toml, host/app/updateFlow.toml, host/app/tours/<name>.toml)
+struct WzBuiltin {
+    const char *kind;                                           // "flow", "tour"
+    const char *name;                                           // "wizardFlow", "updateFlow"; a tour's name ("menu")
+    const char *text;
+};
+static const WzBuiltin BUILTIN[] = {
 #include "wizflow_default.inc"
-    ;
+};
+#define NBUILTIN ((int)(sizeof(BUILTIN) / sizeof(BUILTIN[0])))
 
-// ---- the flow ------------------------------------------------------------------------------------------------------------------------
+// ---- the host's names (T299 P11, S17) ---------------------------------------------------------------------------------------------------------------------
 namespace {
 
-struct Reader {
-    const char *p, *end;
-    int line;
-    char *why;
-    int whylen;
-    WzFlow *out;
-    bool fail(const char *what)
-    {
-        snprintf(why, whylen, "line %d: %s", line, what);
-        return false;
-    }
+const char *const ACTS[] = {
+#define HC_X(e, n) n,
+    HC_ACT_LIST(HC_X)
+#undef HC_X
 };
 
-const char *skip_ws(const char *p, const char *end)
+// S17: what costs data or starts a machine is never waited for or passed through (the spec's list, and by its rule browse.start, config.start, config.delete);
+// the wizard's own intents neither
+bool denied(const char *n)
 {
-    while (p < end && (*p == ' ' || *p == '\t' || *p == '\r')) {
-        p++;
+    static const char *const DENY[] = { "entry.start", "entry.remove", "browse.delete", "browse.format", "browse.update", "browse.restore", "browse.convert",
+                                        "cores.delete", "browse.start", "config.start", "config.delete", "set.power_cycle", "set.power_off" };     // T305's rows stop the machine
+    for (unsigned i = 0; i < sizeof(DENY) / sizeof(DENY[0]); i++) {
+        if (!strcmp(n, DENY[i])) {
+            return true;
+        }
     }
-    return p;
+    return !strncmp(n, "web.", 4) || !strncmp(n, "wizard.", 7);
 }
 
-// After a value: only spaces and a comment may follow on the line.
-bool rest_empty(const char *p, const char *end)
+bool known_act(const char *n)
 {
-    p = skip_ws(p, end);
-    return p >= end || *p == '\n' || *p == '#';
+    for (unsigned i = 1; i < sizeof(ACTS) / sizeof(ACTS[0]); i++) {
+        if (!strcmp(ACTS[i], n)) {
+            return true;
+        }
+    }
+    return false;
 }
 
-// A basic string at *pp (on its opening quote) into buf; *pp after the closing quote.
-bool read_string(Reader &r, const char **pp, char *buf, int cap)
+// a declared row of a page by its field ("settings.boot")
+bool known_item(const char *n)
 {
-    const char *p = *pp + 1;
-    int n = 0;
-    while (p < r.end && *p != '"' && *p != '\n') {
-        char c = *p++;
-        if (c == '\\' && p < r.end) {
-            char e = *p++;
-            c = e == 'n' ? '\n' : e == 't' ? '\t' : e == '"' ? '"' : e == '\\' ? '\\' : 0;
-            if (!c) {
-                return r.fail("an escape the reader does not take");
-            }
+    const HostDecl &d = host_decl();
+    for (int i = 0; i < d.nitems; i++) {
+        if (d.items[i].field && !strcmp(d.items[i].field, n)) {
+            return true;
         }
-        if (n >= cap - 1) {
-            return r.fail("a string longer than a line of the page");
-        }
-        buf[n++] = c;
     }
-    if (p >= r.end || *p != '"') {
-        return r.fail("a string without its closing quote");
+    return false;
+}
+
+bool host_intent(const char *n, char *why, int whylen)
+{
+    if (!known_act(n)) {
+        snprintf(why, whylen, "is not an intent of the host");
+        return false;
     }
-    buf[n] = 0;
-    *pp = p + 1;
+    if (denied(n)) {
+        snprintf(why, whylen, "costs data or starts a machine");
+        return false;
+    }
     return true;
 }
 
-const char *keep(Reader &r, const char *s)
+// goto: a view (nav.*), the Cores and ROMs page (set.cores_open), a declared row (its page comes up, the row is selected), the File Browser in a folder
+bool host_go(const char *n, char *why, int whylen)
 {
-    int l = (int)strlen(s);
-    if (r.out->used + l + 1 > WZ_POOL) {
-        return 0;
-    }
-    char *d = r.out->pool + r.out->used;
-    memcpy(d, s, (size_t)l + 1);
-    r.out->used += l + 1;
-    return d;
-}
-
-// The value of a key: a string, an array of strings (over several lines), or a bare word (a number, true / false: kept as text). `lines`: how many strings an array held.
-bool read_value(Reader &r, const char **pp, char *buf, int cap, int *lines)
-{
-    const char *p = skip_ws(*pp, r.end);
-    *lines = 0;
-    buf[0] = 0;
-    if (p < r.end && *p == '"') {
-        if (!read_string(r, &p, buf, cap)) {
+    if ((!strncmp(n, "nav.", 4) && known_act(n)) || !strcmp(n, "set.cores_open") || known_item(n) || (!strncmp(n, "browse:", 7) && (n[7] == '/' || n[7] == '$'))) {
+        if (n[0] == 'b' && n[7] == '$' && strcmp(n + 7, "$core") && strcmp(n + 7, "$cores") && strcmp(n + 7, "$corefile")) {
+            snprintf(why, whylen, "names no folder the host knows ($core, $cores, $corefile)");
             return false;
         }
-        *lines = 1;
-    } else if (p < r.end && *p == '[') {
-        p++;
-        int n = 0;
-        for (;;) {
-            p = skip_ws(p, r.end);
-            if (p < r.end && *p == '#') {
-                while (p < r.end && *p != '\n') {
-                    p++;
-                }
-            }
-            if (p < r.end && *p == '\n') {
-                p++;
-                r.line++;
-                continue;
-            }
-            if (p >= r.end) {
-                return r.fail("an array without its closing bracket");
-            }
-            if (*p == ']') {
-                p++;
-                break;
-            }
-            if (*p != '"') {
-                return r.fail("an array holds strings only");
-            }
-            char s[WZ_LINE + 1];
-            if (!read_string(r, &p, s, sizeof(s))) {
-                return false;
-            }
-            if (++*lines > WZ_LINES) {
-                return r.fail("more lines than a page holds");
-            }
-            int l = (int)strlen(s);
-            if (n + (n ? 1 : 0) + l >= cap) {
-                return r.fail("more text than a page holds");
-            }
-            if (*lines > 1) {
-                buf[n++] = '\n';
-            }
-            memcpy(buf + n, s, (size_t)l + 1);
-            n += l;
-            p = skip_ws(p, r.end);
-            if (p < r.end && *p == ',') {
-                p++;
-            }
-        }
-    } else {
-        int n = 0;
-        while (p < r.end && *p != '\n' && *p != '#' && *p != ' ' && *p != '\t' && *p != '\r' && n < cap - 1) {
-            buf[n++] = *p++;
-        }
-        buf[n] = 0;
-        if (!n) {
-            return r.fail("a key without a value");
-        }
+        return true;
     }
-    if (!rest_empty(p, r.end)) {
-        return r.fail("something after the value");
-    }
-    *pp = p;
-    return true;
+    snprintf(why, whylen, "is not a view the host can bring up");
+    return false;
 }
 
-// Review S5: a value as the page shows it (escapes undone, the array's strings joined by '\n'): at most WZ_LINES lines of at most WZ_LINE characters each.
-bool fits_page(const char *v)
+bool host_anchor(const char *kind, const char *name, char *why, int whylen)
 {
-    int lines = 1, col = 0;
-    for (; *v; v++) {
-        if (*v == '\n') {
-            lines++;
-            col = 0;
-        } else if (++col > WZ_LINE) {
-            return false;
-        }
-    }
-    return lines <= WZ_LINES;
-}
-
-}  // namespace
-
-bool wz_flow_parse(const char *text, int len, WzFlow *out, char *why, int whylen)
-{
-    memset(out, 0, sizeof(*out));
-    why[0] = 0;
-    if (len >= 3 && (uint8_t)text[0] == 0xEF && (uint8_t)text[1] == 0xBB && (uint8_t)text[2] == 0xBF) {
-        text += 3;                                              // a UTF-8 byte order mark (an editor's): not part of the first line
-        len -= 3;
-    }
-    Reader r = { text, text + len, 1, why, whylen, out };
-    WzStep *cur = 0;
-    static char val[WZ_LINES * (WZ_LINE + 1) + 1];
-    bool ok = true;
-    const char *p = text;
-    while (ok && p < r.end) {
-        p = skip_ws(p, r.end);
-        if (p < r.end && *p == '\n') {
-            p++;
-            r.line++;
-            continue;
-        }
-        if (p >= r.end) {
-            break;
-        }
-        if (*p == '#') {
-            while (p < r.end && *p != '\n') {
-                p++;
-            }
-            continue;
-        }
-        if (*p == '[') {
-            if (r.end - p >= 8 && !strncmp(p, "[[step]]", 8) && rest_empty(p + 8, r.end)) {
-                if (out->n >= WZ_STEPS) {
-                    ok = r.fail("more than 12 steps");
-                    break;
-                }
-                cur = &out->step[out->n++];
-                cur->type = 0xFF;
-                cur->title = cur->text = cur->rows = cur->setting = cur->value = cur->yes = cur->no = "";
-                while (p < r.end && *p != '\n') {
-                    p++;
-                }
-                continue;
-            }
-            ok = r.fail("a table other than [[step]]");
-            break;
-        }
-        char key[32];
-        int k = 0;
-        while (p < r.end && (((*p | 0x20) >= 'a' && (*p | 0x20) <= 'z') || (*p >= '0' && *p <= '9') || *p == '_' || *p == '-') && k < (int)sizeof(key) - 1) {
-            key[k++] = *p++;
-        }
-        key[k] = 0;
-        p = skip_ws(p, r.end);
-        if (!k || p >= r.end || *p != '=') {
-            ok = r.fail("not a key = value line");
-            break;
-        }
-        p++;
-        int lines = 0;
-        if (!read_value(r, &p, val, sizeof(val), &lines)) {
-            ok = false;
-            break;
-        }
-        if (!cur) {
-            continue;                                           // a key before the first step (a version, a note): nothing the host uses
-        }
-        const char **dst = !strcmp(key, "title") ? &cur->title : !strcmp(key, "text") ? &cur->text : !strcmp(key, "rows") ? &cur->rows : !strcmp(key, "setting") ? &cur->setting
-                         : !strcmp(key, "value") ? &cur->value : !strcmp(key, "yes") ? &cur->yes : !strcmp(key, "no") ? &cur->no : 0;
-        if (!strcmp(key, "type")) {
-            static const char *const types[] = { "info", "picture", "folders", "roms" };
-            if (cur->type != 0xFF) {
-                ok = r.fail("a second type in this step");
-                break;
-            }
-            for (int t = 0; t < 4; t++) {
-                if (!strcmp(val, types[t])) {
-                    cur->type = (uint8_t)t;
-                }
-            }
-            if (cur->type == 0xFF) {
-                char m[80];
-                snprintf(m, sizeof(m), "type \"%s\" is not a step (info, picture, folders, roms)", val);
-                ok = r.fail(m);
-            }
-        } else if (dst) {
-            const bool multi = dst == &cur->text || dst == &cur->rows;
-            if (!multi && (lines != 1 || strlen(val) > WZ_LINE || strchr(val, '\n'))) {
-                ok = r.fail("this key takes one string of one line");
-            } else if (multi && !fits_page(val)) {
-                char m[80];
-                snprintf(m, sizeof(m), "more text than a page holds (%d lines of %d characters)", WZ_LINES, WZ_LINE);
-                ok = r.fail(m);
-            } else if (!(*dst = keep(r, val))) {
-                ok = r.fail("the file holds more text than the host keeps");
-            }
-        }
-    }
-    for (int i = 0; ok && i < out->n; i++) {
-        const WzStep &s = out->step[i];
-        char m[80];
-        if (s.type == 0xFF) {
-            snprintf(m, sizeof(m), "step %d has no type", i + 1);
-        } else if (!s.title[0]) {
-            snprintf(m, sizeof(m), "step %d has no title", i + 1);
-        } else if (s.type == WZT_PICTURE && (!s.setting[0] || !s.value[0] || !s.yes[0] || !s.no[0])) {
-            snprintf(m, sizeof(m), "the picture step needs setting, value, yes and no");
-        } else if (s.type == WZT_FOLDERS && (!s.yes[0] || !s.no[0])) {
-            snprintf(m, sizeof(m), "the folders step needs yes and no");
-        } else {
-            continue;
-        }
-        r.line = 0;
-        snprintf(why, whylen, "%s", m);
-        ok = false;
-    }
-    if (ok && !out->n) {
-        snprintf(why, whylen, "no [[step]]");
-        ok = false;
+    bool ok = false;
+    if (!strcmp(kind, "nav")) {
+        ok = !strncmp(name, "nav.", 4) && known_act(name);
+    } else if (!strcmp(kind, "key")) {
+        ok = known_act(name);
+    } else if (!strcmp(kind, "row")) {
+        ok = name[0] != 0;                                      // sel, #<n>, $core, $cores or a row's name: the screen finds it or not (S14)
+    } else if (!strcmp(kind, "part")) {
+        ok = !strcmp(name, "auto") || !strcmp(name, "config") || !strcmp(name, "state") || !strcmp(name, "path") || !strcmp(name, "missing");
+    } else if (!strcmp(kind, "item")) {
+        ok = known_item(name);
+    } else if (!strcmp(kind, "status") || !strcmp(kind, "title")) {
+        ok = !name[0];
     }
     if (!ok) {
-        memset(out, 0, sizeof(*out));
+        snprintf(why, whylen, "is not an anchor of the host");
     }
     return ok;
 }
 
-void wz_flow_default(WzFlow *out)
+}  // namespace
+
+const TourApp &wz_host_app(void)
 {
-    char why[96];
-    wz_flow_parse(g_default_flow, (int)strlen(g_default_flow), out, why, sizeof(why));
+    static const TourApp app = { TOUR_TYPES_HOST, "info, picture, folders, roms, tour, mark, do", host_intent, host_go, host_anchor };
+    return app;
 }
+
+bool wz_flow_parse(const char *text, int len, WzFlow *out, char *why, int whylen) { return tour_parse(text, len, wz_host_app(), out, why, whylen); }
+
+static const char *builtin_text(const char *kind, const char *name)
+{
+    for (int i = 0; i < NBUILTIN; i++) {
+        if (!strcmp(BUILTIN[i].kind, kind) && !strcmp(BUILTIN[i].name, name)) {
+            return BUILTIN[i].text;
+        }
+    }
+    return 0;
+}
+
+static void parse_builtin(const char *text, WzFlow *out)
+{
+    char why[120];
+    if (!text || !wz_flow_parse(text, (int)strlen(text), out, why, sizeof(why))) {
+        memset(out, 0, sizeof(*out));
+        out->title = "";
+    }
+}
+
+void wz_flow_default(WzFlow *out) { parse_builtin(builtin_text("flow", "wizardFlow"), out); }
+
+void wz_flow_builtin(int occasion, WzFlow *out)
+{
+    for (int i = 0; i < NBUILTIN; i++) {
+        if (strcmp(BUILTIN[i].kind, "flow")) {
+            continue;
+        }
+        parse_builtin(BUILTIN[i].text, out);
+        if (out->n && (out->occ & occasion)) {
+            return;
+        }
+    }
+    wz_flow_default(out);
+}
+
+bool wz_tour_builtin(const char *name, WzFlow *out)
+{
+    const char *t = builtin_text("tour", name);
+    parse_builtin(t, out);
+    return t && out->n > 0;
+}
+
+int wz_tour_builtin_count(void)
+{
+    int n = 0;
+    for (int i = 0; i < NBUILTIN; i++) {
+        n += !strcmp(BUILTIN[i].kind, "tour");
+    }
+    return n;
+}
+
+const char *wz_tour_builtin_name(int i)
+{
+    for (int k = 0; k < NBUILTIN; k++) {
+        if (!strcmp(BUILTIN[k].kind, "tour") && i-- == 0) {
+            return BUILTIN[k].name;
+        }
+    }
+    return "";
+}
+
+namespace {
+struct LoadOne {
+    int (*load)(char *buf, int cap);
+};
+int load_one(void *ctx, const char *, char *buf, int cap) { return ((LoadOne *)ctx)->load(buf, cap); }
+}  // namespace
 
 int wz_flow_read(int (*load)(char *buf, int cap), WzFlow *out, char *why, int whylen)
 {
-    memset(out, 0, sizeof(*out));
+    LoadOne l = { load };
+    return tour_read(load ? load_one : 0, &l, WZ_FLOW_PATH, wz_host_app(), out, why, whylen);
+}
+
+int wz_flow_pick(int (*load)(void *ctx, const char *path, char *buf, int cap), void *ctx, int occasion, WzFlow *out, const char **from, char *why, int whylen)
+{
+    static const char *const FILES[] = { WZ_FLOW_PATH, WZ_UPDATE_PATH };
     why[0] = 0;
-    if (!load) {
-        return WZF_NONE;
+    *from = "";
+    for (unsigned i = 0; i < sizeof(FILES) / sizeof(FILES[0]); i++) {
+        char w[120];
+        int r = tour_read(load, ctx, FILES[i], wz_host_app(), out, w, sizeof(w));
+        if (r == TFR_FILE && (out->occ & occasion)) {
+            *from = FILES[i];
+            return WZF_FILE;
+        }
+        if ((r == TFR_BROKEN || r == TFR_NOMEM) && !why[0]) {
+            const char *slash = strrchr(FILES[i], '/');
+            snprintf(why, whylen, "%s %s", slash ? slash + 1 : FILES[i], w);     // the first broken file is named; the next is tried
+        }
     }
-    char *text = (char *)malloc(WZ_FLOW_MAX + 1);             // one byte more than a file may have: a longer file shows as longer, not as cut
-    if (!text) {
-        snprintf(why, whylen, "no memory to read it");
-        return WZF_NOMEM;
+    wz_flow_builtin(occasion, out);
+    return why[0] ? WZF_BROKEN : WZF_NONE;
+}
+
+bool wz_tour_load(int (*load)(void *ctx, const char *path, char *buf, int cap), void *ctx, const char *name, WzFlow *out, char *why, int whylen)
+{
+    char path[64];
+    snprintf(path, sizeof(path), "%s/%s.toml", WZ_TOURS_DIR, name);
+    why[0] = 0;
+    char w[120];
+    int r = load ? tour_read(load, ctx, path, wz_host_app(), out, w, sizeof(w)) : TFR_NONE;
+    if (r == TFR_FILE) {
+        return true;
     }
-    int n = load(text, WZ_FLOW_MAX + 1);
-    int r = WZF_NONE;
-    if (n < -1) {
-        snprintf(why, whylen, "cannot be read");
-        r = WZF_BROKEN;
-    } else if (n > WZ_FLOW_MAX) {
-        snprintf(why, whylen, "longer than %d bytes", WZ_FLOW_MAX);
-        r = WZF_BROKEN;
-    } else if (n >= 0) {
-        r = wz_flow_parse(text, n, out, why, whylen) ? WZF_FILE : WZF_BROKEN;
+    if (r == TFR_BROKEN || r == TFR_NOMEM) {
+        snprintf(why, whylen, "tours/%s.toml %s", name, w);
     }
-    free(text);
-    return r;
+    if (wz_tour_builtin(name, out)) {
+        return true;
+    }
+    if (!why[0]) {
+        snprintf(why, whylen, "no tour %s", name);
+    }
+    return false;
 }
 
 // ---- a core's .cfg -------------------------------------------------------------------------------------------------------------------
@@ -551,4 +462,99 @@ int wz_cores(CmFs &fs, WzCore *out, int max, int *found)
 void wz_core_path(const WzCore &c, char *out, int cap)
 {
     snprintf(out, cap, "/%s/cores/%s", c.medium, c.file);
+}
+
+// ---- T299 S24: the ROM tour's facts come from the live ROM list ------------------------------------------------------------------------------
+int wz_rom_first_missing(const CmRomList &rl)
+{
+    for (int i = 0; i < rl.n; i++) {
+        if (rl.core[i].folder && rl.core[i].need > rl.core[i].have) {          // the list's line of a core without its folder says "no folder yet", not "missing ..."
+            return i;
+        }
+    }
+    return -1;
+}
+
+// the count of ROM files missing in all cores and the cores that miss some (the list's red numbers); *first: the first of them
+static int rom_missing_total(const CmRomList &rl, int *cores, int *first)
+{
+    int total = 0;
+    *cores = 0;
+    *first = -1;
+    for (int i = 0; i < rl.n; i++) {
+        const CmRomCore &c = rl.core[i];
+        if (c.need > c.have) {
+            total += c.need - c.have;
+            if (!(*cores)++) {
+                *first = i;
+            }
+        }
+    }
+    return total;
+}
+
+void wz_rom_text(const char *in, const CmRomList &rl, char *out, int cap)
+{
+    const int fm = wz_rom_first_missing(rl);
+    bool nofolder = false, needfolder = false;                             // nofolder: a line says "no folder yet"; needfolder: such a core misses ROM files
+    for (int i = 0; i < rl.n; i++) {
+        nofolder = nofolder || !rl.core[i].folder;
+        needfolder = needfolder || (!rl.core[i].folder && rl.core[i].need > rl.core[i].have);
+    }
+    if (fm < 0 && (strstr(in, "$romcore") || strstr(in, "$rommissing"))) {
+        // S25: nothing to name, nothing to mark; S14: a core whose line says "no folder yet" has no `missing` part on the screen either
+        snprintf(out, cap, "%s", needfolder ? "No core with a folder misses a ROM file now. Make the folder of a core marked \"no folder yet\" first."
+                                          : "No core misses a ROM file now.");
+        return;
+    }
+    char name[56] = "", miss[CM_MISS_TEXT + 1] = "", dir[CM_PATH] = "the core's roms/ folder";
+    if (fm >= 0) {
+        const CmRomCore &c = rl.core[fm];
+        snprintf(name, sizeof(name), "%s", c.name[0] ? c.name : c.file);
+        cm_miss_text(c.missing, miss, sizeof(miss), -1);                  // one name per ROM, "(or another name)" where it takes more: no cut at random (D14)
+        char base[56];
+        snprintf(base, sizeof(base), "%s", c.file);
+        const size_t bl = strlen(base);
+        if (bl > 4) {
+            base[bl - 4] = 0;                                                 // "c128.cor" -> "c128": the folder beside the .cor
+        }
+        snprintf(dir, sizeof(dir), "/%s/cores/%s/roms/", c.medium, base);
+    }
+    // $romcount: the live list's red numbers in a sentence that leads the page (the update flow); $romnofolder: the line's own words, only when a line says them
+    char count[96], nof[64] = "", other[64] = "";
+    int ncores, first;
+    const int total = rom_missing_total(rl, &ncores, &first);
+    if (!total) {
+        snprintf(count, sizeof(count), "No ROM file is missing.");
+    } else if (ncores == 1) {
+        const CmRomCore &c = rl.core[first];
+        snprintf(count, sizeof(count), "%d ROM file%s missing for %s.", total, total == 1 ? " is" : "s are", c.name[0] ? c.name : c.file);
+    } else {
+        snprintf(count, sizeof(count), "%d ROM files are missing for %d cores.", total, ncores);
+    }
+    if (strstr(miss, "(or another name)")) {
+        snprintf(other, sizeof(other), "A file also works under its other names.");           // $romother: only where a line says "(or another name)"
+    }
+    if (nofolder) {
+        snprintf(nof, sizeof(nof), "\"no folder yet\": its folder is not on the card yet.");
+    }
+    int o = 0;
+    for (const char *p = in; *p && o < cap - 1;) {
+        const char *with = !strncmp(p, "$romcore", 8) ? name : !strncmp(p, "$rommissing", 11) ? miss : !strncmp(p, "$romdir", 7) ? dir
+                         : !strncmp(p, "$romcount", 9) ? count : !strncmp(p, "$romnofolder", 12) ? nof : !strncmp(p, "$romother", 9) ? other : 0;
+        if (with) {
+            const int tl = with == name ? 8 : with == miss ? 11 : with == dir ? 7 : with == count ? 9 : with == nof ? 12 : 9;
+            o += snprintf(out + o, cap - o, "%s", with);
+            p += tl;
+            if (o >= cap) {
+                o = cap - 1;
+            }
+            continue;
+        }
+        out[o++] = *p++;
+    }
+    while (o > 0 && out[o - 1] == '\n') {
+        o--;                                                                  // a line that held only an empty token leaves no blank line
+    }
+    out[o] = 0;
 }

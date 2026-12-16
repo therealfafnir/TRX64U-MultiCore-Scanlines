@@ -128,6 +128,7 @@ SRCS_CC	 =  u64ii_init.cc \
 			hookhost.cc \
 			hooklib.cc \
 			hotkeys.cc \
+			power.cc \
 			ops.cc \
 			ops_glue.cc \
 			exec.cc \
@@ -175,6 +176,10 @@ SRCS_CC	 =  u64ii_init.cc \
 			fbwin.cc \
 			romfind.cc \
 			corefolder.cc \
+			tour.cc \
+			coach.cc \
+			wizpanel.cc \
+			coretour.cc \
 			video.cc \
 			freeze.cc \
 			menutree.cc \
@@ -220,8 +225,11 @@ SRCS_CC	 =  u64ii_init.cc \
 			appindex.cc \
 			apphost.cc \
 			trxview.cc \
+			trxbrowse.cc \
+			trxpick.cc \
 			videomode.cc \
 			edid.cc \
+			ovtext.cc \
 			run.cc \
 			$(PRJ).cc
 
@@ -352,7 +360,7 @@ SDK_SRCS_ALL  = $(filter-out $(SDK_GENERATED) $(LIB_SRCS_CC) $(LIB_SRCS_C),$(SRC
 SDK_PATHS     = $(foreach f,$(SDK_SRCS_ALL),$(firstword $(wildcard $(addsuffix /$(f),$(VPATH)))))
 # T239.6 D11.2: the headers of the SDK rows of D3 (T239.6): the host core's libraries include them, and some are included by no source of the base (the list window, the pictograms, SemVer, the FTP state); they go into the package's base/inc with
 # the headers of the compiled sources. No promise to a core builder (the package README says so).
-SDK_EXTRA_HDRS = bootcfg.h bugreport.h configlist.h cor.h fileops.h fmt.h ftpstate.h handover.h hostcfg.h hostvideo.h listwin.h lv_conf.h mediasniff.h mediaui.h menu_pictos.h semver.h sha256.h wifinet.h
+SDK_EXTRA_HDRS = bootcfg.h bugreport.h configlist.h cor.h fileops.h fmt.h ftpstate.h handover.h hostcfg.h hostvideo.h listwin.h lv_conf.h mediasniff.h mediaui.h menu_pictos.h semver.h sha256.h trxlogorow.h wifinet.h
 sdkbase: all
 	@rm -rf $(SDKBASE)/lib $(SDKBASE)/incdirs.txt $(SDKBASE)/archive.objs
 	@mkdir -p $(SDKBASE)/lib

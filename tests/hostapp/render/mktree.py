@@ -297,6 +297,18 @@ for i in range(20):
     text += "core=/SD/cores/e%02d.cor|Entry %02d||0\n" % (i, i)
 put_x(edpg, "Flash/boot.cfg", text.encode())
 
+# T304 S4: a stock firmware as a large .cor (mkrestoretest.py's backup of Commodore 1.1.0, origin backup) with 7 configs, a core of ours and a stock firmware as a
+# .ue2 (D4) in the boot menu: RIGHT on the stock .cor shows "Start with default settings" below "Boot safe graphics mode" (10 rows: the overlay's window scrolls to
+# it, R1), on the .ue2 after "Start with its settings" (R6: a firmware file's first row); RIGHT on the core of ours shows no such row
+t304 = root + "_t304"
+put_x(t304, "Usb0/fw/c64u-1.1.0.cor", open(os.path.join(fwr_dir, "backup.cor"), "rb").read())
+for n in ("Games", "Demos", "Music", "BASIC", "GEOS", "NTSC tests", "Tape"):
+    put_x(t304, "Usb0/fw/c64u-1.1.0/configs/%s.cfg" % n, b"x\n")
+put_x(t304, "Usb0/cores/vc20.cor", core("VC-20 (PAL)", "0.1", icon=icon))
+put_x(t304, "Usb0/fw/c64u-1.2.1.ue2", ue2([G50, G100]))
+put_x(t304, "Flash/boot.cfg", ("default=1\ncore=/Usb0/fw/c64u-1.1.0.cor|Commodore 1.1.0||0\ncore=/Usb0/cores/vc20.cor|VC-20 (PAL)||0\n" +
+      fwentry(t304, "Usb0/fw/c64u-1.2.1.ue2", "C64 Ultimate 1.2.1", G50)).encode())
+
 # T294: the setup wizard's tree (<root>_wiz). Every core with a description (cores/<id>/app/desc.toml) as a .cor with its real record 6, so the ROM page reads
 # each core's ROM rows (a list longer than the page; the cores that need ROM files miss them, there are none) and the picture page finds the cores with System Mode.
 # Every core has its folder but two (the folder step names them); the C128's .cfg holds its own System Mode PAL (the picture page says "its own"). Two EDIDs for the
@@ -339,3 +351,18 @@ def edid(vics):
     return bytes(b + e)
 put_x(wiz, "edid60.bin", edid([2, 4, 16]))                          # 480p, 720p60, 1080p60
 put_x(wiz, "edid50.bin", edid([2, 4, 16, 17, 19, 31]))              # ... and 576p50, 720p50, 1080p50
+# T299 round 2: <root>_wiznew, a new installation: the same cores, none has a folder yet (the folder step makes them, the tour that follows shows the first core's)
+import shutil
+wiznew = root + "_wiznew"
+shutil.copytree(wiz, wiznew)
+for cid in os.listdir(os.path.join(wiznew, "SD/cores")):
+    p = os.path.join(wiznew, "SD/cores", cid)
+    if os.path.isdir(p):
+        shutil.rmtree(p)
+# T299 round 2 item 8: <root>_wizvc, one core that misses three ROM files by several names (the ROM tour's step 2 names them; a name must not break inside at 480p)
+wizvc = root + "_wizvc"
+shutil.copytree(wiz, wizvc)
+for cid in os.listdir(os.path.join(wizvc, "SD/cores")):
+    p = os.path.join(wizvc, "SD/cores", cid)
+    if cid != "vc20.cor" and cid != "vc20":
+        shutil.rmtree(p) if os.path.isdir(p) else os.remove(p)

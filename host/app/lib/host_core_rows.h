@@ -143,10 +143,11 @@ const char *hc_wifi_net_set_name(int i);          // the label of a row of the W
 void hc_wifi_op_poll(void);                       // the action that was under way has ended: its result is the page's note
 
 // ---- the settings page ---------------------------------------------------------------------------------------------------------------------------
-enum { SK_BOOT, SK_HDMI, SK_PROTECT, SK_WIFI, SK_FTP, SK_ESP, SK_CORES, SK_REPORT, SK_AV, SK_AVCOL, SK_SETUP, SK_COREAPP, SK_COUNT };   // SK_COREAPP: T297 D16   // SK_BOOT (T290 D8) is the one row that replaced Direct boot, Autostart from the menu and its delay; the order on the page is hc_set_kinds
+enum { SK_BOOT, SK_HDMI, SK_PROTECT, SK_WIFI, SK_FTP, SK_ESP, SK_CORES, SK_REPORT, SK_AV, SK_AVCOL, SK_SETUP, SK_COREAPP, SK_POWER_CYCLE, SK_POWER_OFF, SK_COUNT };   // SK_COREAPP: T297 D16; SK_POWER_CYCLE / SK_POWER_OFF: T305 D1, the last two rows of the page   // SK_BOOT (T290 D8) is the one row that replaced Direct boot, Autostart from the menu and its delay; the order on the page is hc_set_kinds
 #define HC_SET_SLOTS SK_COUNT
 int hc_set_kinds(int *k);                         // the kinds on the page now, in order
 const char *hc_set_name(int kind);                // the label of a row (the declaration's)
+const char *hc_set_id(int kind);                  // T299: its declared id ("boot": the row settings.boot)
 // The text of one row: its name, its value and its help (the line under the rows when it is selected). One function for the screen and for the service. with_help: the help of the flash
 // lock asks the chip, so the screen asks for it only for the selected row.
 void hc_set_row_text(int kind, const char *&name, char (&v)[64], const char *&help, bool with_help);

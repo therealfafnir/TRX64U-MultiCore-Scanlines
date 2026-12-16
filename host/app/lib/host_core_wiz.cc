@@ -6,6 +6,8 @@
 #include "corefolder.h"
 #include "listwin.h"
 #include "hostshare.h"
+#include "host_core_ui.h"
+#include "host_core_rows.h"
 #include <stdarg.h>
 #include <stdlib.h>
 #include <stdio.h>
@@ -41,6 +43,16 @@ int g_fold_sel;                                // 0 make the missing folders, 1 
 bool g_roms_stopped;
 bool g_roms_read;                              // the ROM list was read once in this run: a read again keeps the names (cm_rom_list again)
 int g_rom_sel, g_rom_first, g_rom_rows = 8;
+// T299: the step's page and its tour (D4: a step's tour plays after its page, under the same number; a tour step is its tour), the pick list (D8), one tour by
+// itself (P12), a key that does nothing in a coach step (S16)
+int g_sub;                                     // -1 the step's page, 0.. the step of its tour in view
+int g_tour_of = -1;                            // the flow step whose tour g_m->tour holds
+char g_tour_why[120];                          // why that tour could not be read ("" it could)
+bool g_single, g_pick, g_hint;
+int g_pick_sel, g_npick, g_pick_step[WZ_STEPS];
+int g_occ;
+char g_core_dir[CM_PATH], g_core_stem[56], g_cores_dir[CM_PATH];   // $core: the first core with its three folders; $cores: the first cores/ that has a core
+char g_core_file[CM_PATH];                     // $corefile: the first .cor that is not in the boot menu (D11: the one the person may take in), else the first
 
 // the picture step: the cores whose record has the setting, their store and the value in force for them
 struct PicCore {
@@ -66,6 +78,12 @@ struct WizMem {
     bool fold_missing[WZ_CORES];               // the folder step: the cores without their folders
     CmRomList roms;                            // the ROM step
     WzRes res[WZ_STEPS];                       // per step of the flow
+    WzFlow tour;                               // T299 D13: the tour of the step in view (one file per tour)
+    struct Did {                               // D5: what the person's own keys did in a do step (the Done page lists it)
+        char title[24];
+        char what[72];
+    } did[6];
+    int ndid;
 };
 WizMem *g_m;
 
@@ -79,7 +97,13 @@ void log_line(const char *s)
 }
 
 const WzStep &step(void) { return g_m->flow.step[g_show[g_pos]]; }
+bool has_page(const WzStep &s) { return s.type != WZT_TOUR; }
+int tour_n(void) { return g_tour_of == g_show[g_pos] ? g_m->tour.n : 0; }
+const WzStep &tstep(void) { return g_m->tour.step[g_sub]; }
+bool coach_up(void) { return g_m && g_sub >= 0 && g_sub < tour_n(); }
 WzRes &result(void) { return g_m->res[g_show[g_pos]]; }
+// T299 D17/6: the run's name in a page title: the update flow's pages say "Update 1/3", the others "Setup 1/6"
+const char *run_name(void) { return g_occ == TO_UPDATE ? "Update" : "Setup"; }
 
 // D13: what the step in view did; `acted` a change. A step that changed something keeps that line when it is passed again without a change.
 void record(bool acted, uint8_t tone, const char *fmt, ...) __attribute__((format(printf, 3, 4)));
@@ -203,9 +227,121 @@ void core_label(const char *name, const char *file, char *out, int cap)
     }
 }
 
+// T299 $core, $cores in a goto or an anchor (the folder step's example core, T294; the first cores/ that has a core)
+void expand(const char *in, char *out, int cap)
+{
+    int o = 0;
+    for (const char *p = in; *p && o < cap - 1;) {
+        const char *with = 0;
+        int skip = 0;
+        if (!strncmp(p, "browse:$corefile", 16)) {
+            with = g_core_file, skip = 16;
+        } else if (!strncmp(p, "browse:$cores", 13)) {
+            with = g_cores_dir, skip = 13;
+        } else if (!strncmp(p, "browse:$core", 12)) {
+            with = g_core_dir, skip = 12;
+        } else if (!strncmp(p, "$core", 5) && strncmp(p, "$cores", 6)) {
+            with = g_core_stem, skip = 5;
+        }
+        if (with) {
+            o += snprintf(out + o, cap - o, "%s%s", skip > 5 ? "browse:" : "", with);      // D20: nothing there (no core, no core with its folders): empty, never a made-up /SD/cores
+            p += skip;
+            if (o >= cap) {
+                o = cap - 1;
+            }
+            continue;
+        }
+        out[o++] = *p++;
+    }
+    out[o] = 0;
+}
+
+void find_example_core(void)
+{
+    g_core_dir[0] = g_core_stem[0] = g_cores_dir[0] = g_core_file[0] = 0;
+    for (int i = 0; i < g_ncores; i++) {
+        char path[CM_PATH];
+        wz_core_path(g_m->cores[i], path, sizeof(path));
+        if (!g_core_file[0] && hc_in_menu(path) < 0) {
+            snprintf(g_core_file, sizeof(g_core_file), "%s", path);
+        }
+    }
+    if (!g_core_file[0] && g_ncores) {
+        wz_core_path(g_m->cores[0], g_core_file, sizeof(g_core_file));
+    }
+    // D20: the first medium that holds a core: the SD card, then the others in the listing's order; $cores is its cores/, $core the first core on it with its three folders
+    for (int pass = 0; pass < 2; pass++) {
+        for (int i = 0; i < g_ncores; i++) {
+            if ((pass == 0) != !strcasecmp(g_m->cores[i].medium, "SD")) {
+                continue;
+            }
+            char path[CM_PATH];
+            wz_core_path(g_m->cores[i], path, sizeof(path));
+            if (!g_cores_dir[0]) {
+                snprintf(g_cores_dir, sizeof(g_cores_dir), "/%s/cores", g_m->cores[i].medium);
+            }
+            if (!wz_folder_missing(*g_env.fo, path) && corefolder_dir(path, g_core_dir, sizeof(g_core_dir))) {
+                snprintf(g_cores_dir, sizeof(g_cores_dir), "/%s/cores", g_m->cores[i].medium);
+                snprintf(g_core_stem, sizeof(g_core_stem), "%s", g_m->cores[i].file);
+                g_core_stem[strlen(g_core_stem) - 4] = 0;
+                return;
+            }
+        }
+    }
+    g_core_dir[0] = 0;
+}
+
+// The tour of the step in view (D13: tours/<name>.toml, else the built-in one), read once while the step is in view
+void load_tour(void)
+{
+    const WzStep &s = step();
+    if (g_tour_of == g_show[g_pos] || !s.tour[0]) {
+        if (!s.tour[0]) {
+            g_tour_of = -1;
+        }
+        return;
+    }
+    g_tour_of = g_show[g_pos];
+    g_tour_why[0] = 0;
+    if (!wz_tour_load(g_env.load, g_env.ctx, s.tour, &g_m->tour, g_tour_why, sizeof(g_tour_why))) {
+        g_m->tour.n = 0;
+    }
+    char l[200];
+    if (g_tour_why[0]) {
+        snprintf(l, sizeof(l), "[host] setup: %s; the tour does not play", g_tour_why);
+        log_line(l);
+    }
+    for (int i = 0; i < g_m->tour.nwarn; i++) {                 // S13: what the tour's steps run without
+        snprintf(l, sizeof(l), "[host] tours/%s.toml line %d: %s; the step runs without it", s.tour, g_m->tour.warn[i].line, g_m->tour.warn[i].why);
+        log_line(l);
+    }
+}
+
 // The data of the step in view, when it is entered.
 void enter(void)
 {
+    g_hint = false;
+    if (g_sub >= 0) {                                           // a coach step: its view comes up (again, after LEFT)
+        if (coach_up() && strstr(tstep().text, "$rom") && !g_roms_read) {
+            read_roms();                                        // S24: the step names facts of the live ROM list (a tour played by itself has not read it yet)
+        }
+        if (coach_up() && !g_core_dir[0] && strstr(tstep().go, "$core")) {
+            find_example_core();                                // the folders may have been made since the run began
+        }
+        if (coach_up() && tstep().go[0] && g_env.go) {
+            char nm[CM_PATH + 16];
+            expand(tstep().go, nm, sizeof(nm));
+            if (!strcmp(nm, "browse:")) {
+                log_line("[host] setup: no core folder to show; the step runs over the view that is up");   // D20, S14: the text only
+            } else if (!g_env.go(g_env.ctx, nm)) {
+                char l[200];
+                snprintf(l, sizeof(l), "[host] setup: %s cannot be brought up; the step runs over the view that is up", nm);
+                log_line(l);
+            }
+        }
+        changed();
+        return;
+    }
     switch (step().type) {
     case WZT_PICTURE:
         if (!g_pic_read) {
@@ -282,6 +418,9 @@ void apply_folders(void)
             snprintf(first_bad, sizeof(first_bad), "%s", failed);
         }
     }
+    if (made) {
+        find_example_core();                                    // the example core's folders may exist now
+    }
     if (bad) {
         record(made > 0, HCT_BAD, "made for %d of %d cores; cannot make %s", made, made + bad, first_bad);
     } else {
@@ -289,13 +428,71 @@ void apply_folders(void)
     }
 }
 
-// D13: a page's note is its own: it is cleared when the page is left
-void go(int pos)
+// D13: a page's note is its own: it is cleared when the page is left. T299: `last` enters the step at its end (its tour's last step: LEFT from the next step).
+void go(int pos, bool last = false)
 {
     g_pos = pos;
     g_note[0] = 0;
     g_note_tone = HCT_NONE;
+    load_tour();
+    const int n = tour_n();
+    g_sub = last && n ? n - 1 : (has_page(step()) ? -1 : (n ? 0 : -1));
+    if (!has_page(step()) && !n && g_tour_why[0]) {
+        snprintf(g_note, sizeof(g_note), "%s.", g_tour_why);     // a tour step whose tour is not there: its page says why
+        g_note_tone = HCT_WARN;
+    }
     enter();
+}
+
+void sub_go(int sub)
+{
+    g_sub = sub;
+    g_note[0] = 0;
+    g_note_tone = HCT_NONE;
+    enter();
+}
+
+// RETURN: the step's page did what its choice says; then its tour, else the next step (the last one ends)
+void next(void)
+{
+    const int n = tour_n();
+    if (g_sub + 1 < n) {
+        sub_go(g_sub + 1);
+    } else if (g_pos + 1 >= g_nshow) {
+        hc_wiz_close();
+    } else {
+        go(g_pos + 1);
+    }
+}
+
+void back(void)
+{
+    if (g_sub > 0 || (g_sub == 0 && has_page(step()))) {
+        sub_go(g_sub - 1);
+    } else if (g_pos > 0) {
+        go(g_pos - 1, true);
+    }
+}
+
+// D5: what a do step's real key did, for the Done page (one row per kind; a later one replaces it)
+void did(const char *title, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+void did(const char *title, const char *fmt, ...)
+{
+    int i = 0;
+    while (i < g_m->ndid && strcmp(g_m->did[i].title, title)) {
+        i++;
+    }
+    if (i >= (int)(sizeof(g_m->did) / sizeof(g_m->did[0]))) {
+        return;
+    }
+    if (i == g_m->ndid) {
+        g_m->ndid++;
+    }
+    snprintf(g_m->did[i].title, sizeof(g_m->did[i].title), "%s", title);
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(g_m->did[i].what, sizeof(g_m->did[i].what), fmt, ap);
+    va_end(ap);
 }
 
 }  // namespace
@@ -304,7 +501,8 @@ void hc_wiz_env(const HcWizEnv *e) { g_env = *e; }
 bool hc_wiz_is_open(void) { return g_open; }
 uint32_t hc_wiz_rev(void) { return g_rev; }
 
-void hc_wiz_open(void)
+// The state every open starts from; false: no memory (logged)
+static bool open_mem(void)
 {
     g_note[0] = 0;
     g_note_tone = HCT_NONE;
@@ -315,22 +513,72 @@ void hc_wiz_open(void)
         log_line("[host] setup: no memory for the wizard");
         g_open = false;
         changed();
-        return;
+        return false;
     }
     memset(g_m, 0, sizeof(*g_m));
-    char why[120];
-    int fr = wz_flow_read(g_env.flow_load, &g_m->flow, why, sizeof(why));
-    if (fr == WZF_FILE) {
-        log_line("[host] setup: the steps of " WZ_FLOW_PATH);
-    } else {
-        if (fr != WZF_NONE) {
-            char l[200];
-            snprintf(l, sizeof(l), "[host] wizardFlow.toml %s; the built-in steps run", why);
-            log_line(l);
-        }
-        wz_flow_default(&g_m->flow);
-    }
+    g_tour_of = -1;
+    g_tour_why[0] = 0;
+    g_single = g_pick = g_hint = false;
+    g_pic_read = false;
+    g_npic = g_nfold = 0;
+    g_rom_sel = g_rom_first = 0;
+    g_roms_read = false;
     g_ncores = g_env.cm ? wz_cores(*g_env.cm, g_m->cores, WZ_CORES, &g_cores_found) : 0;
+    find_example_core();
+    return true;
+}
+
+static void open_end(void)
+{
+    g_open = g_nshow > 0 && g_env.cm && g_env.fo;
+    if (!g_open) {
+        free(g_m);
+        g_m = 0;
+    }
+    changed();
+}
+
+void hc_wiz_open(int occasion)
+{
+    if (!open_mem()) {
+        return;
+    }
+    g_occ = occasion;
+    if (occasion == HCW_PICK) {
+        // D8: F8 > Setup: the whole run, then one row per tour of the hand flow (its steps that name a tour, by their titles)
+        const char *from;
+        char why[120];
+        wz_flow_pick(g_env.load, g_env.ctx, TO_HAND, &g_m->flow, &from, why, sizeof(why));
+        g_npick = 1;
+        for (int i = 0; i < g_m->flow.n && g_npick < WZ_STEPS; i++) {
+            if (g_m->flow.step[i].tour[0]) {
+                g_pick_step[g_npick++] = i;
+            }
+        }
+        g_pick = true;
+        g_pick_sel = 0;
+        g_nshow = 1;
+        g_pos = 0;
+        g_sub = -1;
+        open_end();
+        return;
+    }
+    char why[120];
+    const char *from = "";
+    int fr = wz_flow_pick(g_env.load, g_env.ctx, occasion, &g_m->flow, &from, why, sizeof(why));
+    char l[200];
+    if (fr == WZF_FILE) {
+        snprintf(l, sizeof(l), "[host] setup: the steps of %s", from);
+        log_line(l);
+    } else if (fr != WZF_NONE) {
+        snprintf(l, sizeof(l), "[host] %s; the built-in steps run", why);
+        log_line(l);
+    }
+    for (int i = 0; i < g_m->flow.nwarn; i++) {                 // S13
+        snprintf(l, sizeof(l), "[host] %s line %d: %s; the step runs without it", from[0] ? strrchr(from, '/') + 1 : "wizardFlow.toml", g_m->flow.warn[i].line,
+                 g_m->flow.warn[i].why);
+        log_line(l);
+    }
     bool pic = screen_without_50hz();
     g_nshow = 0;
     for (int i = 0; i < g_m->flow.n; i++) {
@@ -338,22 +586,42 @@ void hc_wiz_open(void)
             g_show[g_nshow++] = i;
         }
     }
-    g_pic_read = false;
-    g_npic = g_nfold = 0;
-    g_rom_sel = g_rom_first = 0;
-    g_roms_read = false;
-    g_open = g_nshow > 0 && g_env.cm && g_env.fo;
+    open_end();
     if (g_open) {
         go(0);
         if (fr != WZF_FILE && fr != WZF_NONE) {                // page 1's note (after go: the note of a page is cleared when it is entered)
-            snprintf(g_note, sizeof(g_note), "wizardFlow.toml: %s. The built-in steps run.", why);
+            snprintf(g_note, sizeof(g_note), "%s. The built-in steps run.", why);
             g_note_tone = HCT_WARN;
         }
-    } else {
-        free(g_m);
-        g_m = 0;
     }
-    changed();
+}
+
+void hc_wiz_open_tour(const char *name)
+{
+    if (!open_mem()) {
+        return;
+    }
+    // P12: a flow of one tour step; it ends at the tour's last step and has no Done page (S27)
+    WzFlow &f = g_m->flow;
+    f.n = 1;
+    f.occ = TO_HAND;
+    f.title = "";
+    WzStep &st = f.step[0];
+    memset(&st, 0, sizeof(st));
+    st.type = WZT_TOUR;
+    snprintf(f.pool, sizeof(f.pool), "%s", name);
+    st.tour = f.pool;
+    st.title = st.text = st.rows = st.setting = st.value = st.yes = st.no = st.anchor = st.go = st.hint = st.about = "";
+    g_single = true;
+    g_show[0] = 0;
+    g_nshow = 1;
+    open_end();
+    if (g_open) {
+        go(0);
+        char l[120];
+        snprintf(l, sizeof(l), "[host] setup: the tour %s by itself", name);
+        log_line(l);
+    }
 }
 
 void hc_wiz_close(void)
@@ -362,14 +630,109 @@ void hc_wiz_close(void)
         log_line("[host] setup: ended");
     }
     g_open = false;
+    g_pick = g_single = false;
+    g_sub = -1;
+    g_tour_of = -1;
     free(g_m);
     g_m = 0;
     changed();
 }
 
+bool hc_wiz_coach(void) { return g_open && coach_up(); }
+
+int hc_wiz_coach_key(int wact, int vact)
+{
+    if (!hc_wiz_coach()) {
+        return TC_NONE;
+    }
+    const int wiz = wact == HCA_WIZ_NEXT ? TC_NEXT : wact == HCA_WIZ_BACK ? TC_BACK : wact == HCA_BACK ? TC_END : TC_NONE;
+    const int c = tour_coach_key(tstep(), wiz, hc_act_name(vact));
+    switch (c) {
+    case TC_NEXT:
+        next();
+        break;
+    case TC_BACK:
+        back();
+        break;
+    case TC_END:
+        hc_wiz_close();
+        break;
+    case TC_HINT:
+        if (!g_hint) {
+            g_hint = true;                                      // S16: the panel says which key works
+            changed();
+        }
+        break;
+    default:
+        break;
+    }
+    return c;
+}
+
+void hc_wiz_coach_ran(int vact, bool done)
+{
+    if (!hc_wiz_coach()) {
+        return;
+    }
+    const char *nm = hc_act_name(vact);
+    changed();                                                  // the view under the panel changed (the mark follows, S12)
+    if (!tour_waited(tstep(), nm, done)) {
+        return;
+    }
+    // D5: the person's own key acted; the Done page lists it
+    const BootCfg &c = hc_cfg();
+    if (vact == HCA_ENTRY_DEFAULT && c.def >= 0 && c.def < c.n) {
+        did("Auto core", "%s", c.e[c.def].name);
+    } else if (vact == HCA_BROWSE_ADD && c.n > 0) {
+        did("Boot menu", "%s taken in", c.e[c.n - 1].name);
+    } else if ((vact == HCA_SET_INC || vact == HCA_SET_DEC || vact == HCA_SET_ACTIVATE) && hc_nav().view == HCV_SET) {
+        int kinds[HC_SET_SLOTS];
+        int n = hc_set_kinds(kinds);
+        if (hc_nav().ssel >= 0 && hc_nav().ssel < n && kinds[hc_nav().ssel] == SK_BOOT) {
+            did("Boot behaviour", "%s", c.boot == BOOT_AUTO ? "Auto" : c.boot == BOOT_LAST ? "Last" : "Menu");
+        }
+    }
+    char l[160];
+    snprintf(l, sizeof(l), "[host] setup: %s ran, the step goes on", nm);
+    log_line(l);
+    next();
+}
+
+void hc_wiz_relayout(void) { changed(); }
+
 void hc_wiz_key(int act)
 {
     if (!g_open) {
+        return;
+    }
+    if (g_pick) {                                               // D8: the pick list
+        switch (act) {
+        case HCA_BACK:
+            hc_wiz_close();
+            return;
+        case HCA_CURSOR_UP:
+        case HCA_CURSOR_DOWN:
+            g_pick_sel = act == HCA_CURSOR_UP ? (g_pick_sel > 0 ? g_pick_sel - 1 : 0) : (g_pick_sel + 1 < g_npick ? g_pick_sel + 1 : g_pick_sel);
+            changed();
+            return;
+        case HCA_WIZ_NEXT: {
+            char name[TOUR_NAME_MAX];
+            const int sel = g_pick_sel;
+            if (sel > 0) {
+                snprintf(name, sizeof(name), "%s", g_m->flow.step[g_pick_step[sel]].tour);
+            }
+            if (sel == 0) {
+                hc_wiz_open(TO_HAND);
+            } else {
+                hc_wiz_open_tour(name);
+            }
+            return;
+        }
+        }
+        return;
+    }
+    if (coach_up()) {
+        hc_wiz_coach_key(act, HCA_NONE);                        // an intent of the service in a coach step: the wizard's own keys only
         return;
     }
     const WzStep &s = step();
@@ -378,9 +741,7 @@ void hc_wiz_key(int act)
         hc_wiz_close();
         return;
     case HCA_WIZ_BACK:
-        if (g_pos > 0) {
-            go(g_pos - 1);
-        }
+        back();
         return;
     case HCA_WIZ_NEXT:
         if (s.type == WZT_PICTURE) {
@@ -388,11 +749,7 @@ void hc_wiz_key(int act)
         } else if (s.type == WZT_FOLDERS) {
             apply_folders();
         }
-        if (g_pos + 1 >= g_nshow) {
-            hc_wiz_close();
-        } else {
-            go(g_pos + 1);
-        }
+        next();
         return;
     case HCA_CURSOR_UP:
     case HCA_CURSOR_DOWN:
@@ -455,10 +812,23 @@ static void info_rows(HcWizView *v, int rows, const WzStep &s, bool last)
         p = e ? e + 1 : p + len;
     }
     if (last) {
+        const int n0 = n;                                       // the rows the flow names itself (the update's: what this update changed, D18)
+        bool headed = n0 == 0;
+        auto head = [&]() {                                     // D18: the person's own changes follow the flow's, under a line of their own
+            if (!headed && n < rows) {
+                snprintf(v->row[n].a, sizeof(v->row[n].a), "Changed in this run");
+                v->row[n++].tone = HCT_MUTED;
+                headed = true;
+            }
+        };
         for (int i = 0; i < g_nshow && n < rows; i++) {
             const WzStep &st = g_m->flow.step[g_show[i]];
             if (st.type != WZT_PICTURE && st.type != WZT_FOLDERS) {
                 continue;
+            }
+            head();
+            if (n >= rows) {
+                break;
             }
             const WzRes &res = g_m->res[g_show[i]];
             HcWizRow &r = v->row[n++];
@@ -467,10 +837,136 @@ static void info_rows(HcWizView *v, int rows, const WzStep &s, bool last)
             r.tone = HCT_INK;
             r.tone_b = res.tone != HCT_NONE ? res.tone : HCT_MUTED;
         }
+        for (int i = 0; i < g_m->ndid && n < rows; i++) {          // T299 D5: what the person's own keys did in the tours
+            head();
+            if (n >= rows) {
+                break;
+            }
+            HcWizRow &r = v->row[n++];
+            snprintf(r.a, sizeof(r.a), "%s", g_m->did[i].title);
+            snprintf(r.b, sizeof(r.b), "%s", g_m->did[i].what);
+            r.tone = HCT_INK;
+            r.tone_b = HCT_OK;
+        }
+        if (n == 0 && n < rows) {                               // D15: a flow with nothing that can change and no key that did: one line, never an empty list (D18: not after rows that name what changed)
+            snprintf(v->row[n].a, sizeof(v->row[n].a), "Nothing changed.");
+            v->row[n++].tone = HCT_MUTED;
+        }
     }
     v->nrows = n;
     v->total = n;
-    v->split = 30;                                              // short names on the left (a key, a step), the sentence on the right
+}
+
+// D8: F8 > Setup's pick list: the whole run, then one row per tour
+static void pick_view(HcWizView *v, int rows)
+{
+    snprintf(v->title, sizeof(v->title), "Setup");
+    v->text = "Pick what to show: the whole setup, page by page, or one tour of a part of the real menu.";
+    v->pick = true;
+    v->cursor = true;
+    int n = 0;
+    for (int i = 0; i < g_npick && n < rows; i++) {
+        HcWizRow &r = v->row[n++];
+        if (i == 0) {
+            snprintf(r.a, sizeof(r.a), "Whole setup");             // not the list's title ("Setup"): the run as a new installation plays it
+            snprintf(r.b, sizeof(r.b), "every page and tour, one after the other");
+        } else {
+            const WzStep &st = g_m->flow.step[g_pick_step[i]];
+            snprintf(r.a, sizeof(r.a), "%s", st.title);
+            snprintf(r.b, sizeof(r.b), "%s", st.about[0] ? st.about : "a tour of this part of the real menu");   // the flow names what the tour shows (`about`)
+        }
+        r.sel = i == g_pick_sel;
+        r.tone = HCT_INK;
+        r.tone_b = HCT_MUTED;
+    }
+    v->nrows = v->total = n;
+    char k_up[16], k_dn[16], k_next[16], k_end[16];
+    hc_key_name(HCX_WIZARD, HCA_CURSOR_UP, k_up, sizeof(k_up));
+    hc_key_name(HCX_WIZARD, HCA_CURSOR_DOWN, k_dn, sizeof(k_dn));
+    hc_key_name(HCX_WIZARD, HCA_WIZ_NEXT, k_next, sizeof(k_next));
+    hc_key_name(HCX_WIZARD, HCA_BACK, k_end, sizeof(k_end));
+    snprintf(v->keys, sizeof(v->keys), "%s/%s choose    %s start    %s ends", k_up, k_dn, k_next, k_end);
+}
+
+// R6: a waited key with its verb: "F3 open" for a view of the rail, the view's own segment when it names this key alone ("A auto", "A add"), else the key and
+// what the intent does ("RIGHT change": the view's "LEFT/RIGHT change" names LEFT, which is back in a coach step)
+static void coach_key_words(int vctx, int a, const char *key, char *out, int n)
+{
+    const char *nm = hc_act_name(a);
+    char seg[64];
+    const size_t kl = strlen(key);
+    if (!strncmp(nm, "nav.", 4)) {
+        snprintf(out, n, "%s open", key);
+    } else if (hc_seg_text(vctx, a, seg, sizeof(seg)) && !strncmp(seg, key, kl) && seg[kl] == ' ') {
+        snprintf(out, n, "%s", seg);
+    } else {
+        const char *dot = strchr(nm, '.');
+        snprintf(out, n, "%s %s", key, !strncmp(nm, "set.", 4) ? "change" : dot ? dot + 1 : nm);
+    }
+}
+
+// P6, P7, S19: a coach step: the panel's title, text and position, the anchor (expanded), the key bar of the keys that work in it (R10): the passed keys in
+// the view's own words, the waited key with its verb (coach_key_words), RETURN next (skip on a do step), LEFT back, ESC ends
+static void coach_view(HcWizView *v)
+{
+    const WzStep &t = tstep();
+    v->coach = true;
+    if (g_single) {
+        snprintf(v->title, sizeof(v->title), "%s", t.title);
+    } else {
+        snprintf(v->title, sizeof(v->title), "%s %d/%d - %s", run_name(), g_pos + 1, g_nshow, t.title);
+    }
+    static char text[TOUR_LINES * (TOUR_LINE + 1) + CM_MISS + CM_PATH];
+    wz_rom_text(t.text, g_m->roms, text, sizeof(text));         // S24: $romcore, $rommissing, $romdir from cm_rom_list, not from the TOML
+    v->text = text;
+    if (g_single) {                                             // D20: the tour's own counter only for a tour by itself; inside a run the one counter is the run's, in the title
+        snprintf(v->tpos, sizeof(v->tpos), "%d/%d", g_sub + 1, tour_n());
+    }
+    expand(t.anchor, v->anchor, sizeof(v->anchor));
+    const int vctx = hc_ui_view_ctx();
+    char seg[64], k_next[16], k_back[16], k_end[16];
+    hc_key_name(HCX_WIZARD, HCA_WIZ_NEXT, k_next, sizeof(k_next));
+    hc_key_name(HCX_WIZARD, HCA_WIZ_BACK, k_back, sizeof(k_back));
+    hc_key_name(HCX_WIZARD, HCA_BACK, k_end, sizeof(k_end));
+    int o = 0;
+    bool cursor = false;
+    for (int i = 0; i < t.nallow; i++) {                        // the passed keys: the view's own words ("UP/DOWN select" once for the two cursor intents)
+        const int a = hc_act_by_name(t.allow[i]);
+        if (a == HCA_CURSOR_UP || a == HCA_CURSOR_DOWN) {
+            if (cursor) {
+                continue;
+            }
+            cursor = true;
+        }
+        if (hc_seg_text(vctx, a, seg, sizeof(seg))) {
+            o += snprintf(v->keys + o, sizeof(v->keys) - o, "%s    ", seg);
+        }
+    }
+    char wk[16] = "";
+    for (int i = 0; i < t.nwait && o < (int)sizeof(v->keys); i++) {   // R6, R10: the waited key and its verb, from the key alone; never a key the coach takes (RETURN, LEFT, ESC)
+        const int a = hc_act_by_name(t.wait[i]);
+        char kn[16], w[48];
+        hc_key_name(vctx, a, kn, sizeof(kn));
+        if (!kn[0] || !strcmp(kn, k_next) || !strcmp(kn, k_back) || !strcmp(kn, k_end)) {
+            continue;                                           // set.activate is RETURN, set.dec LEFT: here they are next and back
+        }
+        coach_key_words(vctx, a, kn, w, sizeof(w));
+        o += snprintf(v->keys + o, sizeof(v->keys) - o, "%s    ", w);
+        if (!wk[0]) {
+            snprintf(wk, sizeof(wk), "%s", kn);
+        }
+    }
+    if (o < (int)sizeof(v->keys)) {
+        snprintf(v->keys + o, sizeof(v->keys) - o, "%s %s    %s back    %s ends", k_next, t.type == WZT_DO ? "skip" : "next", k_back, k_end);
+    }
+    v->hint = g_hint;
+    if (t.hint[0]) {
+        snprintf(v->hint_text, sizeof(v->hint_text), "%s", t.hint);
+    } else if (t.type == WZT_DO && wk[0]) {
+        snprintf(v->hint_text, sizeof(v->hint_text), "Press %s to go on, or %s to skip this step.", wk, k_next);
+    } else {
+        snprintf(v->hint_text, sizeof(v->hint_text), "%s goes on, %s goes back, %s ends the setup.", k_next, k_back, k_end);
+    }
 }
 
 void hc_wiz_view(HcWizView *v, int rows, int foot_chars)
@@ -482,11 +978,24 @@ void hc_wiz_view(HcWizView *v, int rows, int foot_chars)
     }
     rows = rows < 1 ? 1 : rows > HC_WIZ_ROWS ? HC_WIZ_ROWS : rows;
     const WzStep &s = step();
-    snprintf(v->title, sizeof(v->title), "Setup %d/%d - %s", g_pos + 1, g_nshow, s.title);
+    snprintf(v->title, sizeof(v->title), "%s %d/%d - %s", run_name(), g_pos + 1, g_nshow, s.title);
     v->text = s.text;
+    if (s.type == WZT_ROMS) {                                   // D14: $romcount and the others from the live ROM list, as the ROM tour's text has them (wz_rom_text)
+        static char page_text[TOUR_LINES * (TOUR_LINE + 1) + CM_MISS + CM_PATH];
+        wz_rom_text(s.text, g_m->roms, page_text, sizeof(page_text));
+        v->text = page_text;
+    }
     snprintf(v->note, sizeof(v->note), "%s", g_note);
     v->note_tone = g_note_tone;
     char k_up[16], k_dn[16], k_next[16], k_back[16], k_end[16], k_pd[16], k_pu[16];
+    if (g_pick) {
+        pick_view(v, rows);
+        return;
+    }
+    if (coach_up()) {
+        coach_view(v);
+        return;
+    }
     hc_key_name(HCX_WIZARD, HCA_CURSOR_UP, k_up, sizeof(k_up));
     hc_key_name(HCX_WIZARD, HCA_CURSOR_DOWN, k_dn, sizeof(k_dn));
     hc_key_name(HCX_WIZARD, HCA_WIZ_NEXT, k_next, sizeof(k_next));
@@ -494,7 +1003,7 @@ void hc_wiz_view(HcWizView *v, int rows, int foot_chars)
     hc_key_name(HCX_WIZARD, HCA_BACK, k_end, sizeof(k_end));
     hc_key_name(HCX_WIZARD, HCA_LIST_PAGE_DOWN, k_pd, sizeof(k_pd));
     hc_key_name(HCX_WIZARD, HCA_LIST_PAGE_UP, k_pu, sizeof(k_pu));
-    const bool last = g_pos + 1 >= g_nshow;
+    const bool last = g_pos + 1 >= g_nshow && !tour_n();
     bool acts = false;                                          // D12: RETURN makes the change of the selected choice
     char sel[48] = "", page[48] = "";
     switch (s.type) {

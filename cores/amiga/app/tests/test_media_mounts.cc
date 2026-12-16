@@ -570,7 +570,7 @@ int main()
         CHECK_STR(a.left(0).c_str(), "Mount from Library...");
         CHECK_STR(a.left(1).c_str(), "Create blank ADF");
         a.m->footer_legend(foot, sizeof(foot));
-        CHECK_STR(foot, "UP/DOWN  CHOOSE   RETURN  DO IT   ESC  BACK");
+        CHECK_STR(foot, "UP/DOWN  CHOOSE   RETURN  DO IT   <-  BACK");
         a.m->key(KEY_ESCAPE);
         CHECK_STR(a.m->tab_id(), "home");
         CHECK(a.go_to("HD0"));

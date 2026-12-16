@@ -46,6 +46,7 @@ struct HcUiEnv {
     const HcFoEnv *fo;
     const HcCmEnv *cm;
     const HcWifiEnv *wifi;
+    bool (*power)(void *ctx, bool off, const char **why);                   // T305: the ESP32 control module switches the board off (off) or off and on; true: the request was sent, else *why says why
 };
 void hc_ui_init(const HcUiEnv *e);
 const HcUiEnv &hc_ui_env(void);
@@ -85,11 +86,14 @@ struct HcUiResult {
     bool redraw;                                  // the view is to be built again
     bool selmove;                                 // only the selection moved: sel0 / bsel0 are the rows to restyle
     int sel0, bsel0;
+    bool done;                                    // T299 P7: the intent changed something and its note is no warning or failure (a refused intent: false)
 };
 // One input: a key (the board's, or a `key` intent's) or an intent (HC_ACT_KEY, from a declared action).
 void hc_ui_input(int k, HcUiResult *r);
 unsigned hc_ui_fingerprint(void);                 // what a key may change; a key that leaves it as it was does not rebuild the view (the service's snapshot follows it too)
 int hc_ui_ctx(void);                              // the context the key map is read in now
+int hc_ui_view_ctx(void);                         // T299: the context of the view under the wizard (a coach step resolves a key there)
+bool hc_ui_wiz_go(void *ctx, const char *name);   // T299 P6: brings up the view a coach step names (HcWizEnv::go)
 void hc_ui_changed(void);                         // something changed that the fingerprint does not see (a note, a save, a start)
 void hc_ui_go(int view);                          // the view changes (a pending question ends with it) and is shown
 
@@ -108,6 +112,7 @@ const PicPage &hc_ui_pm(void);             // T187 D5: the Picture page's rows a
 void hc_ui_pm_refresh(bool keep);                 // the rows are read again (a change, a hot-plug); keep: the cursor keeps its mode
 void hc_ui_pm_open(void);                         // the Picture page opens over the settings rows (F8 > Picture, RETURN)
 void hc_ui_pm_key(int act);
+void hc_ui_power_ask_end(void);                  // T305: the question of Power cycle / Power off ends unanswered (nothing runs)
 bool hc_ui_picture_step(void);                    // V: opens the Picture page
 bool hc_ui_stepped_to(int hdmi);
 void hc_ui_settings_change(int kind, int dir);    // dir: -1 LEFT, +1 RIGHT / RETURN

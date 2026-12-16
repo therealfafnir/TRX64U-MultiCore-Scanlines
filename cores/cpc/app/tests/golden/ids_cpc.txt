@@ -13,14 +13,16 @@ Amstrad CPC 464 / 664 / 6128 F5/input 0 set:Joystick ports
 Amstrad CPC 464 / 664 / 6128 F8/expert 0 fixed:13:Actions
 Amstrad CPC 464 / 664 / 6128 F8/expert 1 fixed:6:Restart core
 Amstrad CPC 464 / 664 / 6128 F8/expert 2 fixed:7:Return to host menu
-Amstrad CPC 464 / 664 / 6128 F8/expert 3 fixed:13:Network
-Amstrad CPC 464 / 664 / 6128 F8/expert 4 fixed:9:WiFi
-Amstrad CPC 464 / 664 / 6128 F8/expert 5 fixed:13:Support
-Amstrad CPC 464 / 664 / 6128 F8/expert 6 fixed:8:Bug report
-Amstrad CPC 464 / 664 / 6128 F8/expert 7 fixed:17:Keys and help
-Amstrad CPC 464 / 664 / 6128 F8/expert 8 fixed:13:Reset
-Amstrad CPC 464 / 664 / 6128 F8/expert 9 fixed:5:Reset to host defaults
-Amstrad CPC 464 / 664 / 6128 F8/expert 10 fixed:13:Status
-Amstrad CPC 464 / 664 / 6128 F8/expert 11 info:Build
-Amstrad CPC 464 / 664 / 6128 F8/expert 12 info:ROMs
-Amstrad CPC 464 / 664 / 6128 F8/expert 13 info:Libraries
+Amstrad CPC 464 / 664 / 6128 F8/expert 3 fixed:18:Power cycle
+Amstrad CPC 464 / 664 / 6128 F8/expert 4 fixed:19:Power off
+Amstrad CPC 464 / 664 / 6128 F8/expert 5 fixed:13:Network
+Amstrad CPC 464 / 664 / 6128 F8/expert 6 fixed:9:WiFi
+Amstrad CPC 464 / 664 / 6128 F8/expert 7 fixed:13:Support
+Amstrad CPC 464 / 664 / 6128 F8/expert 8 fixed:8:Bug report
+Amstrad CPC 464 / 664 / 6128 F8/expert 9 fixed:17:Keys and help
+Amstrad CPC 464 / 664 / 6128 F8/expert 10 fixed:13:Reset
+Amstrad CPC 464 / 664 / 6128 F8/expert 11 fixed:5:Reset to host defaults
+Amstrad CPC 464 / 664 / 6128 F8/expert 12 fixed:13:Status
+Amstrad CPC 464 / 664 / 6128 F8/expert 13 info:Build
+Amstrad CPC 464 / 664 / 6128 F8/expert 14 info:ROMs
+Amstrad CPC 464 / 664 / 6128 F8/expert 15 info:Libraries

@@ -103,7 +103,10 @@ int main()
             }
         }
     }
-    CHECK_EQ(nkeyrows, HKA_CORE);                                              // the six fixed actions; the core's own function and the tasks are the core's rows
+    CHECK_EQ(nkeyrows, HKA_CORE + HK_NSYS);                                    // the six fixed actions and the two system actions (T305); the core's own function and the tasks are the core's rows
+    CHECK(row(HK_OP, "Hotkey power cycle") && row(HK_OP, "Hotkey power off"));
+    CHECK_EQ(row(HK_OP, "Hotkey power cycle")->def, 0);                      // T305 D3: no default key
+    CHECK_EQ(row(HK_OP, "Hotkey power off")->def, 0);
     const BaseRow *mm = row("base.mouse_sens", 0);
     CHECK(mm->show_state && !strcmp(mm->show_state, "set.Mouse_Mode==Cursor keys") && mm->base == 1 && mm->nvalues == 16);
     DONE("test_baserows");

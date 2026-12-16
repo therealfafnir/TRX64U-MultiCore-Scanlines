@@ -129,6 +129,17 @@ bool fw_write_faststart(Flash *fl, const uint8_t *rec, uint32_t len, FwWriteResu
 // Removes the record (the sector is erased and the first half restored) unless the place is blank already. res->erases says whether anything was erased.
 bool fw_clear_faststart(Flash *fl, FwWriteResult *res);
 
+// ---- T304: the config sectors of a stock firmware (Gideon's, Commodore's), FW_CONFIG_ADDR..0xFFFFFF behind the flash drive (flash.h FLASH_ID_CONFIG of the
+// 50T and the 100T board: 0xFE8000, 0x18000). Every stock firmware keeps its settings there; the host keeps them per core (cfgseesaw.h).
+#define FW_CONFIG_ADDR     FSR_FLASH_END
+#define FW_CONFIG_LEN      0x18000u      // 24 sectors of 4 KiB, 98,304 bytes
+// The FW_CONFIG_LEN bytes as the flash holds them into buf. false: a page could not be read.
+bool fw_read_config(Flash *fl, uint8_t *buf);
+// Makes the config sectors hold img[0, FW_CONFIG_LEN) (img NULL: erased, 0xFF). Sector by sector: one that holds it already is not touched, one that is not blank
+// is erased, its pages that are not blank are programmed and read back (3 tries). res->erases and res->programs count what was done (both 0: nothing was written).
+// false: *res says why; the sectors may then hold a mix of old and new (cfgseesaw.cc makes sure nothing saves such a mix as a core's settings).
+bool fw_write_config(Flash *fl, const uint8_t *img, FwWriteResult *res);
+
 // The application as the flash holds it: its record is read, checked as fw_image_seal_parts does, the CRC-32 of the whole image is made while it is read.
 // *len is the image length (record + data padded to 4, the number the guard's record keeps). false: nothing valid there.
 bool fw_flash_app_crc(Flash *fl, uint32_t *len, uint32_t *crc);

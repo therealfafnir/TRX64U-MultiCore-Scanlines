@@ -470,3 +470,5 @@ menu simulator (`tools/menusim/run.sh --host`) over its tree (`tests/hostapp/ren
     Units: `test_coremaint: 0 failed`, `test_wizard: PASS (0 failed)` (the PET's names in full), `test_hostzip: 48 checks, 0 failed`.
 - **2026-12-13, board test of release 0.3.2 (package `v0.3.2-7b0f76d3`), Alex (translated): "I have, all is ok"** - the first start after a new installation, the
   ROM page's read time and F8 > Setup, page 5 ("Boot menu and configs") clean. Every scenario of §2 has its proof; DONE.
+
+Note (2026-12-14): the panel geometry of D17 (a full-width panel over an opaque backdrop) is superseded by T299 D17 (a panel in the content area, rail, header and key bar visible, no backdrop). S11 itself (nothing cut at the right at 480p and 720p, the foot readable) still holds.

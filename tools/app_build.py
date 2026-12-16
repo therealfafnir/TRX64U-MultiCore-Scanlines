@@ -5,6 +5,10 @@
                                                            (every object that includes ops.h, descrec.h, contrib.h or corereport.h is compiled with it, -include)
   app_build.py table                                       the [sizes] keys: macro, header, default, range (the defaults are read from the headers)
   app_build.py record TOML_B RECORD.bin                    the core's menu record against the [sizes] table of its TOML B (the numbers the compiled app refuses at start)
+  app_build.py apprec TOML_B OUT_DIR [--maps DIR_OR_FILE ...]
+                                                           the record a host-kind app links (T239.6 S1: [app] record of its TOML B, one file or a list, read from the TOML B's directory
+                                                           and merged as descrec.py merges a core's files), compiled against the TOML B's [sizes] into OUT_DIR/apprec.c: app_record[] and
+                                                           app_record_n. `build` writes the same file to out/rec/apprec.c; the native host build (tests/hostapp/srclist.sh) calls this
   app_build.py sized INCDIRS SOURCE...                     the sources among SOURCE that depend on the core: their include closure holds a header whose layout the TOML A
                                                            or the TOML B decides (ops.h, descrec.h, contrib.h, corereport.h, drvtab.h, basetab.h). INCDIRS: a file of
                                                            directories, one per line (the include path of the build). tools/sdk_pack.sh ships these as sources, the rest as an archive
@@ -18,6 +22,7 @@
                                                            checks the record (a window may not cover a block of the base of the TOML A); then (not --dry-run) links the app with mk/appbuild.mk of the package: the base archives, the sources
                                                            that depend on the core, the libraries of the TOML B. --maps adds the register maps of the core's own blocks to the package's maps/.
                                                            [app] desc names the descriptor symbol of a core compiled into the app; a core described by its record (D17) has none
+                                                           [app] record (kind = "host" only) is compiled into out/rec/apprec.c and linked (apprec above); a core's record is its desc.toml (--record)
                                                            A TOML B whose [app] has `base_blocks = [names]` links the core's TOML A with those blocks of the base's TOML A
                                                            (--base-toml-a, default the package's gateware/<[app] base_toml_a>, which is shared.toml when the key is absent;
                                                            the VIC-20's is host.toml: it runs on the host bitstream); out/blocks.txt lists the blocks
@@ -157,6 +162,62 @@ def cmd_record(tomlb, rec, incs):
         descrec.parse_desc(open(rec, "rb").read())
     except (descrec.DescError, OSError) as e:
         raise BuildError("%s against the [sizes] of %s: %s" % (rec, tomlb, e))
+
+
+def record_files(tomlb):
+    """The files of [app] record of a TOML B, as paths from its directory: [] when it names none. A string is one file, a list several (merged in that order)."""
+    rec = descrec.toml_loads(open(tomlb).read()).get("app", {}).get("record")
+    if rec is None:
+        return []
+    names = [rec] if isinstance(rec, str) else rec
+    if not isinstance(names, list) or not names or not all(isinstance(x, str) and re.match(r"^[A-Za-z0-9_][A-Za-z0-9_/.-]*\.toml$", x) and ".." not in x.split("/") for x in names):
+        raise BuildError("%s: [app] record is a .toml file or a list of them, from the directory of the TOML B" % tomlb)
+    if len(set(names)) != len(names):
+        raise BuildError("%s: [app] record names a file twice" % tomlb)
+    base = os.path.dirname(os.path.abspath(tomlb))
+    out = []
+    for n in names:
+        p = os.path.join(base, n)
+        if not os.path.isfile(p):
+            raise BuildError("%s: [app] record names %s, which is no file" % (tomlb, n))
+        out.append(p)
+    return out
+
+
+def app_record(tomlb, incs, maps=()):
+    """The bytes of the record [app] record names, compiled against the [sizes] of the TOML B and read back with the same maxima (the reader refuses what the compiler would). None
+    when the TOML B names no record."""
+    files = record_files(tomlb)
+    if not files:
+        return None
+    descrec.apply_sizes(effective(load_sizes(tomlb, incs), incs))      # every maximum the app is compiled with: the named ones and the headers' for the rest
+    base = os.path.dirname(os.path.abspath(tomlb))
+    try:
+        blob = descrec.compile_files([(os.path.relpath(p, base), open(p).read()) for p in files], maps=descrec.load_maps(list(maps)) if maps else None)
+        descrec.parse_desc(blob)
+    except (descrec.DescError, OSError) as e:
+        raise BuildError("%s: [app] record against its [sizes]: %s" % (tomlb, e))
+    return blob
+
+
+def record_c_text(blob, source):
+    """apprec.c: the record as data, app_record[] (4-byte aligned) and app_record_n; C and C++ give both names C linkage (the native host build compiles .c files as C++)."""
+    rows = ["    " + ", ".join("0x%02x" % b for b in blob[i:i + 16]) + "," for i in range(0, len(blob), 16)]
+    return "\n".join(["/* Generated by tools/app_build.py from [app] record of %s (T239.6 S1): the app's menu record, linked as data. Do not edit. */" % source,
+                      "#include <stdint.h>", "#ifdef __cplusplus", 'extern "C" {', "#endif",
+                      "extern const uint8_t app_record[];", "extern const uint32_t app_record_n;",
+                      "const uint8_t app_record[] __attribute__((aligned(4))) = {"] + rows +
+                     ["};", "const uint32_t app_record_n = %du;" % len(blob), "#ifdef __cplusplus", "}", "#endif", ""])
+
+
+def cmd_apprec(tomlb, out, incs, maps=()):
+    """Writes OUT/apprec.c (only when it changes) from [app] record of the TOML B; returns the record's size. A TOML B that names no record is refused: nothing would be linked."""
+    blob = app_record(tomlb, incs, maps)
+    if blob is None:
+        raise BuildError("%s names no [app] record" % tomlb)
+    os.makedirs(out, exist_ok=True)
+    write_if_changed(os.path.join(out, "apprec.c"), record_c_text(blob, os.path.basename(tomlb)))
+    return len(blob)
 
 
 def reach(path, incdirs, seen):
@@ -371,6 +432,10 @@ def cmd_build(a):
         raise BuildError("%s: [app] kind = \"host\" is the host's own app: it names no desc and takes no --record, and it brings its own start (start = \"own\")" % a["toml-b"])
     if kind == "core" and not desc and not a.get("record"):
         raise BuildError("%s: [app] desc is empty and no --record is given: a core without a description holds every start" % a["toml-b"])
+    if kind == "core" and "record" in app:
+        raise BuildError("%s: [app] record is a host-kind app's (T239.6 S1); a core's record is its desc.toml, given with --record" % a["toml-b"])
+    # T239.6 S1: the host's record ([app] record) is compiled against [sizes] and linked as rec/apprec.c (app_record[], app_record_n)
+    rec_n = cmd_apprec(a["toml-b"], os.path.join(out, "rec"), incs, maps) if record_files(a["toml-b"]) else 0
     blobs = app.get("blobs", [])
     if not isinstance(blobs, list) or not all(isinstance(x, str) and re.match(r"^[A-Za-z0-9_]+\.app$", x) for x in blobs):
         raise BuildError("%s: [app] blobs is a list of .app file names (binary objects linked into the app: _<name>_start, _<name>_end)" % a["toml-b"])
@@ -387,10 +452,12 @@ def cmd_build(a):
         if not any(os.path.isfile(os.path.join(d, f)) for d in srcdirs):
             raise BuildError("the source %s of [app] in %s is in none of %s" % (f, a["toml-b"], ", ".join(srcdirs) or "(no --src)"))
     write_if_changed(os.path.join(out, "build.mk"),
-                     "# generated by tools/app_build.py\nSDK := %s\nSIZED_SRCS := %s\nSRC_DIRS := %s\nLIB_SRCS := %s\nOWN_SRCS := %s\nBASE_SOURCES := %s\nCORE_DESC := %s\nOWN_START := %s\nBLOBS := %s\n"
-                     % (sdk, " ".join(sized_list), " ".join(srcdirs), " ".join(libsrcs), " ".join(own), " ".join(bsrc), desc, "1" if start == "own" else "", " ".join(blobs)))
-    print("app_build: %d size%s named in %s, %d sources compiled for the core, %d library sources" %
-          (len(named), "" if len(named) == 1 else "s", os.path.basename(a["toml-b"]), len(sized_list), len(libsrcs)))
+                     "# generated by tools/app_build.py\nSDK := %s\nSIZED_SRCS := %s\nSRC_DIRS := %s\nLIB_SRCS := %s\nOWN_SRCS := %s\nBASE_SOURCES := %s\nCORE_DESC := %s\nOWN_START := %s\nBLOBS := %s\nAPP_RECORD := %s\n"
+                     % (sdk, " ".join(sized_list), " ".join(srcdirs), " ".join(libsrcs), " ".join(own), " ".join(bsrc), desc, "1" if start == "own" else "", " ".join(blobs),
+                        "1" if rec_n else ""))
+    print("app_build: %d size%s named in %s, %d sources compiled for the core, %d library sources%s" %
+          (len(named), "" if len(named) == 1 else "s", os.path.basename(a["toml-b"]), len(sized_list), len(libsrcs),
+           ", the record of [app] record: %d bytes" % rec_n if rec_n else ""))
     if a.get("dry-run"):
         return
     cmd = ["make", "-C", out, "-f", os.path.join(sdk, "mk", "appbuild.mk"), "SDK=" + sdk]
@@ -455,6 +522,10 @@ def main(argv):
             return 0
         if argv[:1] == ["record"] and len(argv) == 3:
             cmd_record(argv[1], argv[2], default_inc())
+            return 0
+        if argv[:1] == ["apprec"] and len(argv) >= 3 and len(argv) % 2 == 1 and all(k == "--maps" for k in argv[3::2]):
+            n = cmd_apprec(argv[1], argv[2], default_inc(), argv[4::2])
+            print("app_build: apprec: %d bytes of [app] record of %s in %s" % (n, os.path.basename(argv[1]), os.path.join(argv[2], "apprec.c")))
             return 0
         if argv[:1] == ["sized"] and len(argv) >= 3:
             for s in sized(read_incdirs(argv[1]), argv[2:]):

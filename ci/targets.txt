@@ -19,12 +19,16 @@ limit large 120
 # <pathspec> -> <target>...      (git pathspec from the repository root; a path matches every row it fits)
 host-app        -> app:host
 host/app        -> app:host
-coreapp         -> app:core
-app             -> app:host app:core
-vendor/gideon/software -> app:host app:core
-vendor/gideon/tools    -> app:host app:core
-vendor/gideon/target   -> app:host app:core
-vendor/gideon/roms     -> app:host app:core
+coreapp         -> app:core app:sdk
+app             -> app:host app:core app:sdk
+vendor/gideon/software -> app:host app:core app:sdk
+vendor/gideon/tools    -> app:host app:core app:sdk
+vendor/gideon/target   -> app:host app:core app:sdk
+vendor/gideon/roms     -> app:host app:core app:sdk
+tools/sdk_pack.sh      -> app:sdk
+tools/sdk_check.sh     -> app:sdk
+tests/ui/ovtest        -> app:sdk
+sdk.pin                -> app:host app:core
 designs         -> aux
 constraints     -> aux
 host/sim        -> simscope:host

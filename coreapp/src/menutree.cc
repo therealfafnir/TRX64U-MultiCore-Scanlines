@@ -11,6 +11,7 @@
 #include "tone.h"
 #include "hotkeys.h"
 #include "baseset.h"
+#include "power.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -424,6 +425,64 @@ bool menu_slot_is_drive(const MediaSlot &m)
     return m.eject_op || m.mount || m.empty_tasks || m.mounted_tasks;
 }
 
+// T228 D18, R6: the `pages` of a tab's ui: a System tab's, or a settings tab's with `sections` (a plain list shows the groups as they are); "" none
+static void tab_pages_attr(const SkelTab &st, char *out, int n)
+{
+    out[0] = 0;
+    const char *lay = st.layout ? strchr(st.layout, ';') : 0;
+    if (lay && (st.widget == TW_SYSTEM || (st.widget == TW_SETTINGS && ui_attr(lay + 1, "sections")))) {
+        ui_attr(lay + 1, "pages", out, n);
+    }
+}
+
+// T305 review: the one rule for a fixed row of the base: it stands only where no node of the core's own tree replaces it in the same tab (area `ak`, tab
+// `tid`; not a node on one of the tab's pages): a node of the same kind (`kind`: LN_OP for an action row, LN_STATE for a status line) with the row's label
+// (case does not matter) that always shows. A node with a `when_state` (greyed while it does not hold) or a `hide` (not drawn while its state has a value)
+// does not count, so the base row is never gone while the core's row cannot be used: only unconditional nodes count, the condition is not evaluated here
+// (third review). menu_build adds every fixed row of the System tab through it; menu_fixed_stands asks it for the hotkey rows of the system actions (hotkeys.cc).
+static bool core_has_row(const MenuMerge *mm, const char *ak, const char *tid, const TabPages &pages, const char *label, uint8_t kind)
+{
+    for (int q = 0; mm && q < mm->nnodes; q++) {
+        const MergedNode &m = mm->nodes[q];
+        if (m.n.kind != kind || (m.n.when_state && m.n.when_state[0]) || ui_attr(m.n.attr, "hide")) {
+            continue;
+        }
+        if (!strcmp(m.area, ak) && !strcmp(m.tab, tid) && !(m.n.group && pages.of(m.n.group, strlen(m.n.group)) >= 0) && m.label && !strcasecmp(m.label, label)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// the labels of the System tab's fixed rows that a hotkey reaches (T305)
+static const char *sys_label(int kind)
+{
+    return kind == EK_POWER_CYCLE ? "Power cycle" : kind == EK_POWER_OFF ? "Power off" : 0;
+}
+
+bool menu_fixed_stands(const MenuMerge *mm, int kind)
+{
+    const char *label = sys_label(kind);
+    if (!label || !mm) {
+        return true;
+    }
+    const Skeleton *sk = mm->skel ? mm->skel : contrib_default_skeleton();
+    for (int ai = 0; ai < sk->nareas; ai++) {
+        for (int ti = 0; ti < sk->areas[ai].ntabs; ti++) {
+            const SkelTab &st = sk->areas[ai].tabs[ti];
+            if (st.widget != TW_SYSTEM) {
+                continue;
+            }
+            char pa[256];
+            tab_pages_attr(st, pa, sizeof(pa));
+            if (core_has_row(mm, sk->areas[ai].key, st.id, TabPages(pa), label, LN_OP)) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 void menu_build(const CoreDesc *d, MenuTree *t, bool return_host, bool reload_core, const MenuMerge *mm, MenuVisFn vis, void *vis_user)
 {
     memset(t, 0, sizeof(*t));
@@ -465,10 +524,7 @@ void menu_build(const CoreDesc *d, MenuTree *t, bool return_host, bool reload_co
             const char *tab_title = st.name ? st.name : a->name;
             // T228 D18, R6: the pages of the tab (`pages`, TabPages); the k-th row that opens one is entry -(k+1), its page the k-th page tab after this one
             char pages_attr[256];
-            pages_attr[0] = 0;
-            if (lay && (st.widget == TW_SYSTEM || (st.widget == TW_SETTINGS && sections))) {     // a plain list shows the groups as they are
-                ui_attr(lay + 1, "pages", pages_attr, sizeof(pages_attr));
-            }
+            tab_pages_attr(st, pages_attr, sizeof(pages_attr));
             const TabPages pages(pages_attr);
             int npg = 0;
             int pg_of[MENU_SECTIONS_MAX];                                // the k-th page row: its index in `pages`
@@ -501,6 +557,13 @@ void menu_build(const CoreDesc *d, MenuTree *t, bool return_host, bool reload_co
                         continue;
                     }
                     add_node(m);
+                }
+            };
+            // T305 review: a fixed row of the base, unless the core's own tree replaces it in this tab (core_has_row): a core that brings its own
+            // Power cycle shows its row, not two. The status lines (EK_INFO) are replaced by a state node, every other fixed row by an op node.
+            auto add_fixed = [&](EntryKind k, const char *label, int index) {
+                if (!core_has_row(mm, sa.key, st.id, pages, label, k == EK_INFO ? LN_STATE : LN_OP)) {
+                    add(t, k, label, index);
                 }
             };
             // a setting of this tab in the group g (gl characters): not one the route places in a tab of its own
@@ -786,32 +849,34 @@ void menu_build(const CoreDesc *d, MenuTree *t, bool return_host, bool reload_co
                 // T187 D8: System actions, Network, Support; what the route contributes to the tab; Reset to host defaults is the last row. The first row that takes the focus is
                 // Restart core (a heading is never selected), not the reset.
                 add(t, EK_HEADING, "Actions", 0);                      // the tab and the title say System already (gate 1)
-                add(t, EK_RESTART_CORE, reload_core ? "Reload core" : "Restart core", reload_core ? 1 : 0);
+                add_fixed(EK_RESTART_CORE, reload_core ? "Reload core" : "Restart core", reload_core ? 1 : 0);
                 if (return_host) {
-                    add(t, EK_RETURN_HOST, "Return to host menu", 0);
+                    add_fixed(EK_RETURN_HOST, "Return to host menu", 0);
                 }
+                add_fixed(EK_POWER_CYCLE, sys_label(EK_POWER_CYCLE), 0);     // T305 D1: every core, after the ways back and before what the core adds
+                add_fixed(EK_POWER_OFF, sys_label(EK_POWER_OFF), 0);
                 for (int k = 0; mm && k < mm->nnodes; k++) {                 // gate fix 2: a node anchored to <area>/<tab>/actions stands under Actions, after the generic rows
                     if (node_in(mm->nodes[k], "actions", 7)) {
                         add_node(mm->nodes[k]);
                     }
                 }
                 add(t, EK_HEADING, "Network", 0);
-                add(t, EK_WIFI, "WiFi", 0);
+                add_fixed(EK_WIFI, "WiFi", 0);
                 add_page_rows();                                             // T228 R6: the core's network settings, streams and hosts, one page each
                 add(t, EK_HEADING, "Support", 0);
-                add(t, EK_BUG_REPORT, "Bug report", 0);
-                add(t, EK_KEYS_HELP, "Keys and help", 0);                 // T228 D12
+                add_fixed(EK_BUG_REPORT, "Bug report", 0);
+                add_fixed(EK_KEYS_HELP, "Keys and help", 0);                 // T228 D12
                 if (!nodes_first) {
                     add_nodes(1);
                     nodes_done = true;
                 }
                 add(t, EK_HEADING, "Reset", 0);
-                add(t, EK_RESET_HOST, "Reset to host defaults", 0);
+                add_fixed(EK_RESET_HOST, "Reset to host defaults", 0);
                 // T212 D7/D3: what Home's Status box showed and still has a place: the build, the ROMs and the libraries (Core, Network and Media are elsewhere already)
                 add(t, EK_HEADING, "Status", 0);
-                add(t, EK_INFO, "Build", 1);
-                add(t, EK_INFO, "ROMs", 4);
-                add(t, EK_INFO, "Libraries", 5);
+                add_fixed(EK_INFO, "Build", 1);
+                add_fixed(EK_INFO, "ROMs", 4);
+                add_fixed(EK_INFO, "Libraries", 5);
                 if (!nodes_first) {                                      // with `nodes_first` every node of the tab stands on top already
                     add_nodes(2);
                 }
@@ -900,6 +965,19 @@ void menu_build(const CoreDesc *d, MenuTree *t, bool return_host, bool reload_co
         }
         area_end(t, a);
     }
+    // T305 review: the hotkey row of a system action goes with its F8 row: where the core's own tree replaced the row (menu_fixed_stands), a key learned
+    // on it would open the menu with no question
+    for (int a = 0; mm && a < t->nareas; a++) {
+        for (int b = 0; b < t->a[a].ntabs; b++) {
+            for (int i = t->a[a].tabs[b].count - 1; i >= 0; i--) {
+                const MenuEntry &e = t->e[t->a[a].tabs[b].first + i];
+                const int s = e.kind == EK_SETTING && e.index >= 0 && e.index < d->nsettings ? hk_sys_of(d->settings[e.index]) : -1;
+                if (s >= 0 && !menu_fixed_stands(mm, hk_sys_kind(s))) {
+                    menu_drop_entry(t, a, b, i);
+                }
+            }
+        }
+    }
     printf("[menu] %d entries of %d, %d nodes of %d\n", t->n, MENU_MAX_ENTRIES, t->nnodes, MENU_NODES_MAX);
 }
 
@@ -939,7 +1017,7 @@ int menu_tab_of_number(const MenuTree *t, int area, int n)
 
 // ---- the fixed entries as data -------------------------------------------------------------------------------------------------------------------
 static const FixedDef g_fixed[] = {
-    // kind, variant, op, pre_op, value_state, value_none, value_suffix, sub_state, ok_text, fail_text, closes
+    // kind, variant, op, pre_op, value_state, value_none, value_suffix, sub_state, ok_text, fail_text, closes, confirm, wait
     { EK_RESET_HOST, 0, "settings.reset_to_host", 0, 0, 0, 0, 0, 0, 0, false, "Reset every setting to the host's defaults?" },
     // a cold boot of the core without the host: on a DFX core its partial bitstream loaded again, then every ROM scanned and put, the RAM cleared, every setting written, released
     { EK_RESTART_CORE, 0, "machine.restart", 0, 0, 0, 0, 0, "Core restarted: ROMs loaded again", "The core did not restart", true },
@@ -950,6 +1028,10 @@ static const FixedDef g_fixed[] = {
     { EK_LOAD_SET, 0, "config.load", 0, "config.count", "none", " saved", 0, 0, 0, false },
     // T180 D4: the media first; one that cannot be written back keeps the core. The way back is the host's (MenuHost::return_to_host).
     { EK_RETURN_HOST, 0, 0, "media.flush_for_core", 0, 0, 0, 0, 0, 0, false },
+    // T305 D2: both ask first ("<action>?", RETURN yes, ESC no); the operation checks that the ESP32 control module answers, writes the media back, then sends the command (power.h).
+    // Third review: the check waits up to POWER_IDENTIFY_MS, so the status line says so first (`wait`)
+    { EK_POWER_CYCLE, 0, "board.power_cycle", 0, 0, 0, 0, 0, 0, 0, false, "Power cycle?", POWER_CHECKING },
+    { EK_POWER_OFF, 0, "board.power_off", 0, 0, 0, 0, 0, 0, 0, false, "Power off?", POWER_CHECKING },
 };
 
 const FixedDef *menu_fixed(EntryKind kind, int variant)
@@ -986,6 +1068,32 @@ void menu_drop_entry(MenuTree *t, int area, int tab, int i)
     }
 }
 
+bool menu_insert_entry(MenuTree *t, int area, int tab, int i, EntryKind kind, const char *label, int index)
+{
+    MenuTab &tb = t->a[area].tabs[tab];
+    if (i < 0 || i > tb.count || t->n >= MENU_MAX_ENTRIES) {
+        return false;
+    }
+    const int at = tb.first + i;
+    memmove(&t->e[at + 1], &t->e[at], (size_t)(t->n - at) * sizeof(t->e[0]));
+    t->n++;
+    tb.count++;
+    MenuEntry &e = t->e[at];
+    memset(&e, 0, sizeof(e));
+    e.kind = kind;
+    e.label = label;
+    e.index = index;
+    for (int a = 0; a < t->nareas; a++) {                               // the tabs behind it move down with their entries (menu_drop_entry's mirror)
+        for (int b = 0; b < t->a[a].ntabs; b++) {
+            MenuTab &o = t->a[a].tabs[b];
+            if ((a != area || b != tab) && (o.first > at || (o.first == at && (o.count > 0 || a > area || (a == area && b > tab))))) {
+                o.first++;
+            }
+        }
+    }
+    return true;
+}
+
 static const char *kind_name(EntryKind k)
 {
     switch (k) {
@@ -1005,6 +1113,9 @@ static const char *kind_name(EntryKind k)
     case EK_HEADING: return "heading";
     case EK_OPENS: return "opens";
     case EK_KEYS_HELP: return "fixed";
+    case EK_TOUR: return "fixed";
+    case EK_POWER_CYCLE: return "fixed";
+    case EK_POWER_OFF: return "fixed";
     }
     return "?";
 }

@@ -19,12 +19,18 @@ enum { HKA_MENU, HKA_VOL_UP, HKA_VOL_DOWN, HKA_RESET, HKA_SWAP, HKA_PICTURE, HKA
 // T228 R1: the tasks of a core's menu that declare a hotkey (Task::hotkey), in the order of the tasks (tools/descrec.py refuses a fifth). Task j fires as
 // bit HK_NACT + j of HkDetect::poll and HkLoop::perform.
 #define HK_TASKS_MAX 4
+// T305 D3: the system actions of every core with hotkeys, the base's, with no default key and nothing in the descriptor's record: Power cycle and Power off.
+// Action s fires as bit HK_SYS_BIT + s of HkDetect::poll and HkLoop::perform; its key raises the question of its F8 System row (HkLoop::perform).
+enum { HKS_POWER_CYCLE, HKS_POWER_OFF, HK_NSYS };
+#define HK_SYS_BIT (HK_NACT + HK_TASKS_MAX)
 
 struct HkMap {
     uint8_t mod_a, mod_b;                 // the modifier: mod_a HK_NONE = the feature is off; mod_b HK_NONE = mod_a alone
     uint8_t act[HK_NACT];                 // the action keys (HK_NONE: that action has no hotkey)
     uint8_t ntask;                        // T228 R1: how many of task[] hold the keys of the core's hotkey tasks (hk_tasks); 0 in a map written as a literal
     uint8_t task[HK_TASKS_MAX];           // their keys (HK_NONE: no key)
+    uint8_t nsys;                         // T305: HK_NSYS when sys[] holds the keys of the system actions (hk_map_of); 0 in a map written as a literal or read from a record
+    uint8_t sys[HK_NSYS];                 // their keys (HK_NONE: no key)
 };
 
 // What a descriptor brings (CoreDesc::hotkeys; null = the core has no hotkeys, no items, the registers stay off).
@@ -54,7 +60,8 @@ void hk_regs(const HkMap &m, uint8_t out[HK_NREGS]);
 // ---- the settings (F8) ------------------------------------------------------------------------------------------------------------------
 #define HK_OP "hotkeys.apply"
 #define HK_KEY_MOD "Hotkey modifier"
-// out = *d with the 7 items after d's own settings (modifier, then one key per action), the defaults taken from d->hotkeys; `store` as volume_extend's.
+// out = *d with the hotkey items after d's own settings (the modifier, one key per action, then one per system action, T305), the defaults taken from d->hotkeys
+// (a system action has none); `store` as volume_extend's.
 // A descriptor without hotkeys is copied as it is. Returns null, or the reason when there is no room.
 const char *hk_extend(const CoreDesc *d, CoreDesc *out, Setting *store);
 // T228 R1: the tasks of d that declare a hotkey (Task::hotkey), at most HK_TASKS_MAX, in their order: returns how many, idx gets their indices in d->tasks.
@@ -160,6 +167,12 @@ bool hk_swap_joystick(CoreCtx *c, char *line, int n);
 bool hk_next_picture(CoreCtx *c, char *line, int n);
 bool hk_reset(CoreCtx *c, char *line, int n);
 bool hk_core_action(CoreCtx *c, char *line, int n);      // the descriptor's own function (HkSpec::core_op); false: the core has none
+// T305 S3: the key of system action s (HKS_*) raises the question of its F8 System row: CoreCtx::want_ask names the row (EntryKind) and the loop opens the menu,
+// which asks (MenuCtl::take_ask). False: no such action.
+bool hk_sys_ask(CoreCtx *c, int s, char *line, int n);
+// T305 review: the system action whose hotkey row setting `s` is (HKS_*), -1 for every other setting; the F8 System row (EntryKind) of action s
+int hk_sys_of(const Setting &s);
+int hk_sys_kind(int s);
 // T228 R1: runs hotkey task j (hk_tasks) with its bindings, as its row does. A task whose operation asks for a screen (menu.screen) leaves the request in
 // CoreCtx::want_screen: the loop opens the menu there. False: no such task, or the operation failed (the text says why).
 bool hk_run_task(CoreCtx *c, int j, char *line, int n);

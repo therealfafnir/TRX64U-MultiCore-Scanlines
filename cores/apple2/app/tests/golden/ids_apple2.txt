@@ -17,14 +17,16 @@ Apple IIe F5/input 1 set:CAPS LOCK
 Apple IIe F8/expert 0 fixed:13:Actions
 Apple IIe F8/expert 1 fixed:6:Restart core
 Apple IIe F8/expert 2 fixed:7:Return to host menu
-Apple IIe F8/expert 3 fixed:13:Network
-Apple IIe F8/expert 4 fixed:9:WiFi
-Apple IIe F8/expert 5 fixed:13:Support
-Apple IIe F8/expert 6 fixed:8:Bug report
-Apple IIe F8/expert 7 fixed:17:Keys and help
-Apple IIe F8/expert 8 fixed:13:Reset
-Apple IIe F8/expert 9 fixed:5:Reset to host defaults
-Apple IIe F8/expert 10 fixed:13:Status
-Apple IIe F8/expert 11 info:Build
-Apple IIe F8/expert 12 info:ROMs
-Apple IIe F8/expert 13 info:Libraries
+Apple IIe F8/expert 3 fixed:18:Power cycle
+Apple IIe F8/expert 4 fixed:19:Power off
+Apple IIe F8/expert 5 fixed:13:Network
+Apple IIe F8/expert 6 fixed:9:WiFi
+Apple IIe F8/expert 7 fixed:13:Support
+Apple IIe F8/expert 8 fixed:8:Bug report
+Apple IIe F8/expert 9 fixed:17:Keys and help
+Apple IIe F8/expert 10 fixed:13:Reset
+Apple IIe F8/expert 11 fixed:5:Reset to host defaults
+Apple IIe F8/expert 12 fixed:13:Status
+Apple IIe F8/expert 13 info:Build
+Apple IIe F8/expert 14 info:ROMs
+Apple IIe F8/expert 15 info:Libraries

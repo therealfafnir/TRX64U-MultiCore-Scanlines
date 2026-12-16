@@ -108,17 +108,93 @@ int main(int argc, char **argv)
 {
     static WzFlow fl;
     char why[120];
-    {   // S5: the built-in flow is D4's six steps
+    {   // S5 (T294), T299 D4: the built-in flow is six steps; the tours replace the explaining text of pages 3-5 (folders and ROMs keep their page, the menu tour is a step)
         wz_flow_default(&fl);
         CHECK(fl.n == 6);
-        const int types[6] = { WZT_INFO, WZT_PICTURE, WZT_FOLDERS, WZT_ROMS, WZT_INFO, WZT_INFO };
+        const int types[6] = { WZT_INFO, WZT_PICTURE, WZT_FOLDERS, WZT_ROMS, WZT_TOUR, WZT_INFO };
         for (int i = 0; i < 6 && i < fl.n; i++) CHECK(fl.step[i].type == types[i]);
         CHECK_STR(fl.step[0].title, "Welcome");
         CHECK(fl.n == 6 && !strcmp(fl.step[1].setting, "System Mode") && !strcmp(fl.step[1].value, "PAL-60") && fl.step[1].yes[0] && fl.step[1].no[0]);
         CHECK(fl.n == 6 && !strcmp(fl.step[1].title, "System Mode"));                  // D14: "Picture" is F8's HDMI resolution
         CHECK(fl.n == 6 && fl.step[2].yes[0] && fl.step[2].no[0]);                     // D11: the folder step's two choices
-        CHECK(fl.n == 6 && !strncmp(fl.step[4].rows, "F1 Boot menu | ", 15));          // D17: one row per key
+        CHECK(fl.n == 6 && !strcmp(fl.step[2].tour, "folders") && !strcmp(fl.step[3].tour, "roms") && !strcmp(fl.step[4].tour, "menu"));   // T299 D7, D13
         CHECK(fl.n == 6 && strchr(fl.step[0].text, '\n'));                     // an array of lines, joined by newlines
+        CHECK(fl.occ == (WZO_NEW | WZO_HAND));                                          // T299 S1
+        CHECK(fl.n == 6 && !strstr(fl.step[0].text, "Nothing changes until"));        // T299 S31: page 1 says that the tour's keys act
+        printf("T299 S31 page 1: %s\n", fl.step[0].text + strlen(fl.step[0].text) - 69);
+        CHECK(fl.n == 6 && fl.step[2].about[0] && fl.step[3].about[0] && fl.step[4].about[0] && !fl.step[0].about[0]);   // item 4: the Setup list's rows say what each tour shows
+        printf("T299 item 4 about: %s | %s | %s\n", fl.step[2].about, fl.step[3].about, fl.step[4].about);
+    }
+    {   // T299 S3: the built-in update flow: what is new, the ROM page, Done
+        wz_flow_builtin(WZO_UPDATE, &fl);
+        CHECK(fl.n == 3 && fl.occ == WZO_UPDATE && fl.step[0].type == WZT_INFO && fl.step[1].type == WZT_ROMS && !strcmp(fl.step[2].title, "Done"));
+        CHECK(strstr(fl.step[1].text, "$romcount") && !strstr(fl.step[1].text, "may") && fl.step[2].rows[0] && strstr(fl.step[2].rows, "System"));   // items 2, 6: the count leads, the Done page lists what the update changed
+        printf("T299 S3 update flow: %d steps, \"%s\", \"%s\", \"%s\"\n", fl.n, fl.step[0].title, fl.step[1].title, fl.step[2].title);
+    }
+    {   // T299 D13: the built-in tours, one per file, each within the limits; their steps take the tour's title
+        static const char *const names[3] = { "folders", "roms", "menu" };
+        const int steps[3] = { 4, 4, 10 };
+        CHECK(wz_tour_builtin_count() == 3);
+        for (int i = 0; i < 3; i++) {
+            CHECK(wz_tour_builtin(names[i], &fl) && fl.n == steps[i] && fl.nwarn == 0);
+            for (int k = 0; k < fl.n; k++) CHECK(tour_is_coach(fl.step[k].type) && fl.step[k].title[0] && !strcmp(fl.step[k].title, fl.title));
+            printf("T299 D13 tour %s: \"%s\", %d steps, %d warnings\n", names[i], fl.title, fl.n, fl.nwarn);
+        }
+        CHECK(!wz_tour_builtin("nosuch", &fl));
+        // S23 (D11): the menu tour leads through F3 and A; its do steps wait for nav.browse, browse.add, nav.edit, entry.default, set.inc
+        wz_tour_builtin("menu", &fl);
+        std::string waits;
+        for (int k = 0; k < fl.n; k++) if (fl.step[k].type == WZT_DO) waits += std::string(fl.step[k].wait[0]) + " ";
+        CHECK_STR(waits, "nav.browse browse.add nav.edit entry.default set.inc ");
+        printf("T299 S23 menu tour waits for: %s\n", waits.c_str());
+    }
+    {   // T299 S1: the flow of an occasion - the files first (by their `occasion`), then the built-in ones; a file without the key is for new and hand
+        struct Files { std::map<std::string, std::string> f; } files;
+        auto load = [](void *ctx, const char *path, char *buf, int cap) -> int {
+            Files *fs = (Files *)ctx;
+            if (!fs->f.count(path)) return -1;
+            const std::string &t = fs->f[path];
+            int n = (int)t.size() < cap ? (int)t.size() : cap;
+            memcpy(buf, t.data(), (size_t)n);
+            return (int)t.size();
+        };
+        const char *from;
+        CHECK(wz_flow_pick(load, &files, WZO_NEW, &fl, &from, why, sizeof(why)) == WZF_NONE && fl.n == 6 && !from[0]);
+        CHECK(wz_flow_pick(load, &files, WZO_UPDATE, &fl, &from, why, sizeof(why)) == WZF_NONE && fl.n == 3 && fl.occ == WZO_UPDATE);
+        files.f[WZ_FLOW_PATH] = "occasion = [\"update\"]\n[[step]]\ntype = \"info\"\ntitle = \"Mine\"\n";
+        CHECK(wz_flow_pick(load, &files, WZO_UPDATE, &fl, &from, why, sizeof(why)) == WZF_FILE && !strcmp(from, WZ_FLOW_PATH) && !strcmp(fl.step[0].title, "Mine"));
+        CHECK(wz_flow_pick(load, &files, WZO_NEW, &fl, &from, why, sizeof(why)) == WZF_NONE && fl.n == 6);      // that file says update only: the built-in new flow
+        files.f[WZ_FLOW_PATH] = "[[step]]\ntype = \"info\"\ntitle = \"Old\"\n";                                   // T294's file: new and hand
+        CHECK(wz_flow_pick(load, &files, WZO_HAND, &fl, &from, why, sizeof(why)) == WZF_FILE && !strcmp(fl.step[0].title, "Old"));
+        const char *t = "occasion = \"later\"\n[[step]]\ntype = \"info\"\ntitle = \"X\"\n";
+        CHECK(!wz_flow_parse(t, (int)strlen(t), &fl, why, sizeof(why)) && strstr(why, "line 1: an occasion other than new, update, hand"));
+        printf("T299 S1: %s\n", why);
+        // D13: a tour file replaces the built-in tour of its name; a broken one says why and the built-in one plays
+        files.f[WZ_TOURS_DIR "/menu.toml"] = "title = \"Mine\"\n[[step]]\ntype = \"mark\"\ntext = [\"x\"]\n";
+        CHECK(wz_tour_load(load, &files, "menu", &fl, why, sizeof(why)) && fl.n == 1 && !strcmp(fl.step[0].title, "Mine"));
+        files.f[WZ_TOURS_DIR "/roms.toml"] = "[[step]]\ntype = \"mark\"\n";
+        CHECK(wz_tour_load(load, &files, "roms", &fl, why, sizeof(why)) && fl.n == 4 && strstr(why, "tours/roms.toml step 1 has no title"));
+        printf("T299 D13: %s; the built-in tour plays\n", why);
+    }
+    {   // T299 S13, S17, S23: what the host does not know or may not pass degrades the step; a type it does not have refuses the file
+        const char *t = "title = \"T\"\n[[step]]\ntype = \"do\"\nanchor = \"area:list\"\nwait = [\"entry.start\", \"web.start\"]\ngoto = \"nav.nowhere\"\n"
+                        "[[step]]\ntype = \"mark\"\nanchor = \"item:settings.nosuch\"\nallow = [\"cursor.up\", \"browse.delete\"]\n"
+                        "[[step]]\ntype = \"do\"\nanchor = \"key:entry.default\"\nwait = [\"entry.default\"]\ngoto = \"browse:$core\"\n";
+        CHECK(wz_flow_parse(t, (int)strlen(t), &fl, why, sizeof(why)) && fl.n == 3);
+        CHECK(fl.n == 3 && fl.step[0].type == WZT_MARK && !fl.step[0].anchor[0] && !fl.step[0].go[0] && fl.step[0].nwait == 0);   // a do step left without a wait: a mark step
+        CHECK(fl.n == 3 && !fl.step[1].anchor[0] && fl.step[1].nallow == 1 && !strcmp(fl.step[1].allow[0], "cursor.up"));
+        CHECK(fl.n == 3 && fl.step[2].type == WZT_DO && !strcmp(fl.step[2].anchor, "key:entry.default") && !strcmp(fl.step[2].go, "browse:$core"));
+        CHECK(fl.nwarn == 6);
+        for (int i = 0; i < fl.nwarn; i++) printf("T299 S13 line %d: %s; the step runs without it\n", fl.warn[i].line, fl.warn[i].why);
+        static const char *const deny[] = { "entry.start", "entry.remove", "browse.delete", "browse.format", "browse.update", "browse.restore", "browse.convert", "cores.delete",
+                                            "web.start", "web.default", "web.video" };
+        for (unsigned i = 0; i < sizeof(deny) / sizeof(deny[0]); i++) {
+            char w[48];
+            CHECK(!wz_host_app().intent(deny[i], w, sizeof(w)) && !strcmp(w, "costs data or starts a machine"));
+        }
+        t = "[[step]]\ntype = \"menu\"\ntitle = \"Take cores\"\n";                                // S23 (D11): no step type adds cores
+        CHECK(!wz_flow_parse(t, (int)strlen(t), &fl, why, sizeof(why)) && strstr(why, "line 2: type \"menu\" is not a step here"));
+        printf("T299 S23: %s\n", why);
     }
     {   // D11, D17: an info step's rows are kept as its text (one per string); a folder step without its two choices does not parse
         const char *t = "[[step]]\ntype = \"info\"\ntitle = \"Keys\"\nrows = [\n  \"F1 | the boot menu\",\n  \"F8 | the settings\",\n]\n";
@@ -228,6 +304,41 @@ int main(int argc, char **argv)
         if (c) cm_miss_text(c->missing, foot, sizeof(foot), 0);
         CHECK(c && strstr(foot, "C128 system ROM image: boot0.rom, c128.rom") != 0);
         if (c) printf("c128 missing: %s\n", foot);
+        // T299 S24: the ROM tour's text names the first core that misses a ROM, what it misses and its folder - from this list, not from the TOML
+        WzFlow tf;
+        CHECK(wz_tour_builtin("roms", &tf) && tf.n >= 3);
+        char tx[TOUR_LINES * (TOUR_LINE + 1) + CM_MISS + CM_PATH];
+        const int fm = wz_rom_first_missing(rl);
+        CHECK(fm >= 0 && !strcmp(rl.core[fm].file, "c128.cor"));
+        wz_rom_text(tf.step[1].text, rl, tx, sizeof(tx));
+        CHECK(strstr(tx, "Core misses: ") && strstr(tx, "boot0.rom (or another name)") && !strstr(tx, "$rom") && !strstr(tx, "more name"));    // one name per ROM, never cut at random
+        printf("T299 S24 ROM tour step 2: %s\n", tx);
+        wz_rom_text(tf.step[2].text, rl, tx, sizeof(tx));
+        CHECK(strstr(tx, "/SD/cores/c128/roms/") && strstr(tx, "VICE's file names"));
+        printf("T299 S24 ROM tour step 3: %s\n", tx);
+        // T299 item 5/6: the update flow's ROM page leads with the count from the live list; the first tour step marks a line with cells, says the no-folder line only when one exists
+        wz_rom_text("$romcount", rl, tx, sizeof(tx));
+        printf("T299 D14 count: %s\n", tx);
+        CHECK(strstr(tx, "ROM file") && strstr(tx, "missing") && !strstr(tx, "$rom") && !strstr(tx, "may"));
+        wz_rom_text(tf.step[0].text, rl, tx, sizeof(tx));
+        printf("T299 S24 ROM tour step 1: %s\n", tx);
+        CHECK(!strstr(tx, "$rom") && tx[strlen(tx) - 1] != '\n');
+        CHECK(!strcmp(tf.step[0].anchor, "row:$cells"));
+        static CmRomList nf;                                       // S14: a line that says "no folder yet" is named only when there is one; its core has no `missing` part to name
+        nf = rl;
+        nf.core[nf.n - 1].folder = false;
+        wz_rom_text(tf.step[0].text, nf, tx, sizeof(tx));
+        CHECK(strstr(tx, "\"no folder yet\""));
+        for (int i = 0; i < nf.n; i++) nf.core[i].folder = false;
+        wz_rom_text(tf.step[1].text, nf, tx, sizeof(tx));
+        printf("T299 S14 ROM tour step 2, no core with a folder: %s\n", tx);
+        CHECK(strstr(tx, "No core with a folder misses") && strstr(tx, "no folder yet"));
+        static CmRomList none;                                      // S25: no core misses a ROM: the step says so, the folder is the core's own
+        none.n = 0;
+        wz_rom_text(tf.step[1].text, none, tx, sizeof(tx));
+        CHECK_STR(tx, "No core misses a ROM file now.");
+        wz_rom_text(tf.step[2].text, none, tx, sizeof(tx));
+        CHECK(strstr(tx, "the core's roms/ folder"));
     } else {
         printf("SKIP the record part: no record file given\n");
     }

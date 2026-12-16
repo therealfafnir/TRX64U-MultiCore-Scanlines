@@ -51,7 +51,7 @@ bool configlist_add(ConfigList *l, const char *file, bool is_dir, bool legacy)
 
 void configlist_sort(ConfigList *l)
 {
-    for (int i = 1; i < l->n; i++) {                     // at most 16 names: an insertion sort
+    for (int i = 1; i < l->n; i++) {                     // at most CONFIGS_MAX names: an insertion sort
         char nm[CONFIG_NAME_MAX + 1];
         strcpy(nm, l->name[i]);
         bool lg = l->legacy[i];

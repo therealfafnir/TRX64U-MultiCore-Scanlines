@@ -1,11 +1,16 @@
-# The setup wizard of the host (T294): its steps, in order. This file is compiled into the host application (tools/gen_wizflow.py makes
+# The setup wizard of the host (T294, T299): its steps, in order. This file is compiled into the host application (tools/gen_wizflow.py makes
 # host/app/lib/wizflow_default.inc of it). A copy in /Flash/trx/wizardFlow.toml replaces it; the host reads that file each time the wizard opens.
 #
-# [[step]]   one page. type: "info" (text only), "picture", "folders", "roms". title: the page title after "Setup n/N - ".
-#            text: the lines of the page, one string per line ("" is an empty line). rows (an info step): one row per string, "left | right",
-#            shown in two columns under the text. The picture step also names the setting it offers (setting, value); the picture and the
-#            folders step name their two choices (yes: the change, the cursor starts there; no: nothing changes). The last page lists what
-#            the run changed. Keys the host does not know are skipped.
+# occasion   the occasions this flow plays at (T299 P1): "new" (the first start of a new installation), "hand" (F8 > Setup), "update" (the first
+#            start after an update; host/app/updateFlow.toml is that one). A file without it is for new and hand.
+# [[step]]   one page. type: "info" (text only), "picture", "folders", "roms", "tour" (a tour as one step), and the coach steps "mark", "do"
+#            (docs/manual, section 3.2). title: the page title after "Setup n/N - ". text: the lines of the page, one string per line ("" is an
+#            empty line). rows (an info step): one row per string, "left | right", shown in two columns under the text. The picture step also
+#            names the setting it offers (setting, value); the picture and the folders step name their two choices (yes: the change, the cursor
+#            starts there; no: nothing changes). about: what a step's tour shows, the row's words in F8 > Setup.
+#            tour: the tour (/Flash/trx/tours/<name>.toml, else the built-in one) that plays after the page, under the same number (T299 D4, D13). The last page lists what the run changed. Keys the host does not know are skipped.
+
+occasion = ["new", "hand"]
 
 [[step]]
 type = "info"
@@ -13,9 +18,11 @@ title = "Welcome"
 text = [
   "This setup shows how the host is laid out and checks what the cores need.",
   "",
-  "The next pages cover System Mode (when your screen has no 50 Hz mode),",
-  "the core folders, the ROMs, the boot menu and the configs.",
-  "Nothing changes until you pick a change on a page and press RETURN.",
+  "Next: System Mode (when your screen has no 50 Hz mode), the core folders, the ROMs and the real boot menu.",
+  "",
+  "A change on a page happens when you pick it and press RETURN.",
+  "",
+  "On the boot menu tour the keys you press act for real: A sets the auto core, RIGHT changes Boot behaviour.",
 ]
 
 [[step]]
@@ -26,11 +33,9 @@ value = "PAL-60"
 yes = "Set System Mode to PAL-60"
 no = "Leave System Mode as it is"
 text = [
-  "Your screen names no 50 Hz mode. A core in PAL runs at 50 Hz, so the",
-  "screen can stay black when that core starts.",
-  "PAL-60 runs the same machine at 60 Hz. The host keeps it as the default",
-  "of every core below. A core marked (its own) keeps its saved value: start",
-  "it once from F1 with RIGHT > Boot safe graphics mode and set it there.",
+  "Your screen names no 50 Hz mode. A core in PAL runs at 50 Hz, so the screen can stay black when that core starts.",
+  "PAL-60 runs the same machine at 60 Hz. The host keeps it as the default of every core below.",
+  "A core marked (its own) keeps its saved value: start it from F1 with RIGHT > Boot safe graphics mode and set it there.",
 ]
 
 [[step]]
@@ -38,33 +43,28 @@ type = "folders"
 title = "Core folders"
 yes = "Make the missing folders"
 no = "Leave them as they are"
+tour = "folders"
+about = "the folders roms/, saves/, configs/ of a core"
 text = [
-  "Each core has one folder beside its .cor file:",
-  "roms/ holds the ROM files of the core, saves/ its saves and snapshots,",
-  "configs/ the configs you save in its menu. The core writes its .cfg itself.",
+  "Each core has one folder beside its .cor file, with roms/, saves/ and configs/ in it.",
+  "After this page the File Browser shows you one.",
 ]
 
 [[step]]
 type = "roms"
 title = "ROMs"
+tour = "roms"
+about = "which ROM files each core is missing"
 text = [
   "Green: every ROM file is there. Red: the number of missing files.",
   "Copy a missing file to the folder below, by any of its names.",
 ]
 
 [[step]]
-type = "info"
-title = "Boot menu and configs"
-text = [
-  "A config is a saved set of a core's settings; one can start with the core.",
-]
-rows = [
-  "F1 Boot menu | RETURN starts a core, RIGHT opens its configs",
-  "F3 File Browser | A on a .cor adds it to the boot menu",
-  "F5 Edit menu | orders the entries; A sets the auto core",
-  "F8 Settings | Boot behaviour: Auto, Last or Menu at power-on",
-  "C= at power-on | shows this menu, whatever Boot behaviour says",
-]
+type = "tour"
+title = "Boot menu"
+tour = "menu"
+about = "boot menu, auto core and boot behaviour"
 
 [[step]]
 type = "info"

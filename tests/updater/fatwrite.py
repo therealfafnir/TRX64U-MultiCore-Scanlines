@@ -79,7 +79,7 @@ def short_name(name):
 
 
 def find_section(t, name):
-    """hostcfg.cc find_section: (start, end) of the section [name] in the text t (its '[' and the byte after its last line), or None."""
+    """cfgfile.cc cfgfile_section: (start, end) of the section [name] in the text t (its '[' and the byte after its last line), or None."""
     p, start = 0, None
     while p < len(t):
         e = t.find(b"\n", p)

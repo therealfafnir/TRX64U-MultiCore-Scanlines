@@ -24,11 +24,11 @@ Feature: Letters on the Amiga 1200: the menu claims few letters, a letter nobody
 
   Scenario: the footer names the keys of the page, not what the rail and the tab strip show (T228 R11)
     Given the menu is open
-    Then the footer shows "UP/DOWN  CHOOSE   RETURN  DO IT   ESC  BACK"
+    Then the footer shows "UP/DOWN  CHOOSE   RETURN  DO IT   <-  BACK"
     And the footer does not show "AREA"
     And the footer does not show "TAB"
     When I press F5
-    Then the footer shows "UP/DOWN  CHOOSE   RETURN  DO IT   ESC  BACK"
+    Then the footer shows "UP/DOWN  CHOOSE   RETURN  DO IT   <-  BACK"
     And the footer does not show "AREA"
     And the footer does not show "TAB"
     When I press F3

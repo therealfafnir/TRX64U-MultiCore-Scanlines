@@ -3,6 +3,9 @@ name: Apptests
 # T239.1 S6, D12: a job of the matrix (ci/children.txt). Concern: the native tests of our applications, render and file benches when a fundamental file changed (ci/render.sh). Nightly calls it too.
 # It checks out the run's commit (the head of a pull request, else github.sha), takes the plan and the hand-over of the jobs before it from their artifacts
 # and runs ci/child.sh, which is red at once with its reason. The image is named by digest; the digest is filled from the ci-images run (step 16).
+# T300 D1: a green pipeline run of this repository uploads its test cache as the artifact `apptests-cache`; every pipeline run but an integration push takes the one
+# of the newest green integration run before the tests, or, when that run took its tree's result from another run (D6), the one of that run. A run that takes
+# its own tree's result and still runs this job (input tested_by, §5.7: the marker's run did no apptests or no benches) takes that run's first, integration too.
 run-name: "apptests @${{ github.event.pull_request.head.sha || github.sha }}"
 
 permissions:
@@ -10,6 +13,15 @@ permissions:
 
 on:
   workflow_call:
+    inputs:
+      tested_by:
+        description: "T300 §5.7: the run that tested this run's tree green (ci/dispatch.py tested_by), when this run keeps the apptests job for what that run did not do; its test cache is fetched first. Empty: none"
+        type: string
+        default: ''
+    outputs:
+      tier:
+        description: "T300 §5.8: the tier ci/apptests.sh ran (fast, integration or nightly; unknown when it wrote none), for the marker of the tree (matrix.yml job green)"
+        value: ${{ jobs.apptests.outputs.tier }}
   workflow_dispatch:
 
 jobs:
@@ -22,6 +34,8 @@ jobs:
     container:
       image: ghcr.io/jondalar/trx64u-build@sha256:706a976b56de400970d5af3bac9358d063c1d87defe6a3630d3ed26c5bae0c08
     timeout-minutes: 120
+    outputs:
+      tier: ${{ steps.tier.outputs.tier }}
     env:
       CI_BRANCH: ${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.number) || github.ref_name }}
       CI_REF_TYPE: ${{ github.ref_type }}
@@ -54,12 +68,24 @@ jobs:
             echo "CI_BIT_CACHE=$RUNNER_TEMP/bit"
           } >> "$GITHUB_ENV"
           mkdir -p "$RUNNER_TEMP/handoff"
+      # the cache of the run's own branch (GitHub restores only from the own branch or main): the second push of a branch finds the first one's units
       - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684   # v4.2.3
         with:
           path: ${{ env.CI_TEMP }}/ci-cache
           key: ci-cache-apptests-${{ github.sha }}
           restore-keys: |
             ci-cache-apptests-
+      - name: The test cache of integration (T300 D1)
+        # main runs no tests, so no cache of main exists: a branch takes the unit cache of the newest green integration run from its artifact, beside its own
+        # (ci/apptests_cache.py fetch); an integration run that ran no apptests because its tree was tested green before (D6) stands for the cache of the run that
+        # left the marker. Never red: no artifact, no right to read it (a fork) or an API error = a cold run, said in one line. An integration push fetches only when
+        # it took its tree's result and still runs this job (§5.7, tested_by: e.g. the benches its branch run did not run): that run's cache first, so its suites are cached.
+        if: ${{ github.workflow == 'Pipeline' && (inputs.tested_by != '' || !(github.event_name == 'push' && github.ref_name == 'integration')) }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TESTED_BY: ${{ inputs.tested_by }}
+        run: |
+          python3 ci/apptests_cache.py fetch "$CI_TEMP/ci-cache" ${TESTED_BY:+--run "$TESTED_BY"} || echo "apptests cache: the fetch broke off; the run is cold"
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093   # v4.3.0
         continue-on-error: true
         with:
@@ -67,6 +93,33 @@ jobs:
           path: ${{ env.CI_TEMP }}/handoff
       - name: Tests
         run: ci/child.sh apptests
+      # T300 §5.8: the tier ci/apptests.sh ran (it writes it to the hand-over): the marker of the tree records it, so a run that would run the integration tier
+      # (ci/dispatch.py keeps_apptests) does not take this run's result for a fast one
+      - name: The tier of the tests (T300 §5.8)
+        id: tier
+        run: |
+          t="$(cat "$CI_HANDOFF/apptests.tier" 2>/dev/null)" || t=""
+          case "$t" in fast|integration|nightly) ;; *) t=unknown ;; esac
+          echo "tier=$t" >> "$GITHUB_OUTPUT"
+          echo "apptests tier: $t"
+      # every green run of this repository, not only integration's: a run that leaves green-tree-<tree> (matrix job green, D6) and ran this job leaves its cache
+      # too, so an integration run that takes that result points the branches at it (ci/apptests_cache.py fetch); a run whose plan wants no apptests leaves the
+      # marker and no cache. A fork's pull request uploads none (its cache is never taken).
+      - name: Pack the test cache for the branches (T300 D1)
+        id: pack
+        if: ${{ success() && github.workflow == 'Pipeline' && github.event_name != 'pull_request' }}
+        continue-on-error: true
+        run: python3 ci/apptests_cache.py pack "$CI_TEMP/ci-cache" "$CI_TEMP/apptests-cache.tgz"
+      # only a whole archive goes up: a pack that failed (continue-on-error keeps the job green) leaves the outcome failure and no file
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4.6.2
+        if: ${{ success() && steps.pack.outcome == 'success' }}
+        continue-on-error: true
+        with:
+          name: apptests-cache
+          path: ${{ env.CI_TEMP }}/apptests-cache.tgz
+          retention-days: 14
+          compression-level: 0
+          if-no-files-found: warn
       - name: The first red job ends the run (T239.5 D25)
         if: ${{ failure() && github.workflow == 'Pipeline' }}     # the nightly and sims-long runs go on to the end
         env:

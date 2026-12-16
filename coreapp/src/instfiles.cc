@@ -153,3 +153,41 @@ int instfiles_install(CoreFs *fs, CorSource &src, uint32_t rec_off, uint32_t rec
     }
     return written;
 }
+
+int instfiles_find(CorSource &src, uint32_t rec_off, uint32_t rec_size, const char *rel, uint8_t *buf, uint32_t cap)
+{
+    uint8_t h[12];
+    if (rec_size == 0) {
+        return -1;
+    }
+    if (rec_size < 12 || !src.read(rec_off, h, 12) || memcmp(h, "TRXF", 4) || le32(h + 4) != 1) {
+        return -2;
+    }
+    const uint32_t count = le32(h + 8);
+    const size_t rl = strlen(rel);
+    uint32_t p = 12;
+    for (uint32_t i = 0; i < count; i++) {
+        uint8_t eh[12];
+        if (p + 12 > rec_size || !src.read(rec_off + p, eh, 12)) {
+            return -2;
+        }
+        const uint32_t elen = le32(eh), plen = le16(eh + 4), nold = le16(eh + 6), size = le32(eh + 8);
+        const uint32_t fixed = 8 + 12 * nold;
+        if (elen % 4 || elen < fixed || elen > rec_size - p - 4 || fixed + plen + size > elen || nold > 8 || plen > INST_PATH_MAX) {
+            return -2;
+        }
+        char path[INST_PATH_MAX + 1];
+        if (!src.read(rec_off + p + 4 + fixed, path, plen)) {
+            return -2;
+        }
+        path[plen] = 0;
+        if (plen == rl && !strcmp(path, rel)) {
+            if (size > cap) {
+                return -2;
+            }
+            return src.read(rec_off + p + 4 + fixed + plen, buf, size) ? (int)size : -2;
+        }
+        p += 4 + elen;
+    }
+    return -1;
+}

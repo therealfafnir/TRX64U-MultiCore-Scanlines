@@ -50,8 +50,12 @@ concurrency:
 
 jobs:
   matrix:
-    permissions:     # T239.5 D25: the stop step cancels the run
-      contents: read
+    # The most any job of the matrix asks for: a called workflow's job gets no more than this (a job asking for more fails the whole run at startup).
+    # actions: write for the stop steps (T239.5 D25) and the pin branch's dispatch; contents and pull-requests: write for job sdk-pin-prs alone (T303 D7),
+    # which pushes the branch sdk-pin/<release> and opens its pull request. Every job of the matrix names its own permissions (most: contents read).
+    permissions:
+      contents: write
+      pull-requests: write
       actions: write
     # a pull request from a branch of this repository is the push's run; a fork's pull request runs here
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository }}

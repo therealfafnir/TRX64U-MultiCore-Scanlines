@@ -7,46 +7,42 @@
 #include <stdint.h>
 #include "fileops.h"
 #include "coremaint.h"
+#include "tour.h"
 
-// ---- the flow (D3, D4) -------------------------------------------------------------------------------------------------------------------
-#define WZ_FLOW_PATH "/Flash/trx/wizardFlow.toml"   // replaces the built-in flow when it is there (the host's own folder, beside host.cfg)
-#define WZ_FLOW_MAX 8192                            // the file is read whole (8192 bytes at most); a longer one does not parse
-#define WZ_STEPS 12
-#define WZ_LINES 12                                 // the text lines of one page
-#define WZ_LINE 120                                 // the characters of one line
-#define WZ_POOL 4096
+// ---- the flow (D3, D4; T299: the reader and the step types are the shared player's, coreapp/src/tour.h) ----------------------------------------------------------
+#define WZ_FLOW_PATH "/Flash/trx/wizardFlow.toml"   // the flow of a new installation and of F8 > Setup (its `occasion` may say otherwise, T299 P1)
+#define WZ_UPDATE_PATH "/Flash/trx/updateFlow.toml" // T299 P2: the flow of the first start after an update
+#define WZ_TOURS_DIR "/Flash/trx/tours"             // T299 D13: one file per tour, <name>.toml; a file replaces the built-in tour of that name
+#define WZ_FLOW_MAX TOUR_FILE_MAX                   // the file is read whole (8192 bytes at most); a longer one does not parse
+#define WZ_STEPS TOUR_STEPS
+#define WZ_LINES TOUR_LINES
+#define WZ_LINE TOUR_LINE
 
-enum WzType { WZT_INFO = 0, WZT_PICTURE, WZT_FOLDERS, WZT_ROMS };
+typedef TourStep WzStep;
+typedef TourFlow WzFlow;
+enum { WZT_INFO = TT_INFO, WZT_PICTURE = TT_PICTURE, WZT_FOLDERS = TT_FOLDERS, WZT_ROMS = TT_ROMS, WZT_TOUR = TT_TOUR, WZT_MARK = TT_MARK, WZT_DO = TT_DO };
 
-struct WzStep {
-    uint8_t type;                                   // WzType
-    const char *title;                              // the page title after "Setup n/N - "
-    const char *text;                               // the lines, joined by '\n' ("" none)
-    const char *rows;                               // an info step: its rows, joined by '\n', each "left | right" (the page's two columns; "" none)
-    const char *setting, *value;                    // the picture step: the core setting it offers and the value it writes
-    const char *yes, *no;                           // the picture step and the folder step: their two choices (yes acts, no leaves everything as it is)
-};
-
-struct WzFlow {
-    int n;
-    WzStep step[WZ_STEPS];
-    char pool[WZ_POOL];
-    int used;
-};
-
-// Reads a flow: [[step]] tables with type, title, text (an array of strings, a line each), rows (the same, one row each), the picture step's setting, value,
-// yes, no and the folder step's yes, no. Keys it does not know are skipped; a UTF-8 byte order mark is skipped. text and rows hold at most WZ_LINES lines of
-// WZ_LINE characters (a "\n" escape starts a line too); every other key one string of one line; a step one type. False and why ("line 7: type \"x\" is not a
-// step") when the file does not parse or a step is incomplete; *out is then empty.
+// T299 P11, S17: what the host knows - its intents (host_core.h HC_ACT_LIST) without the ones that cost data or start a machine, its views and declared
+// rows (hostdecl.cc) as `goto`, its anchor names. Every step type plays (TOUR_TYPES_HOST).
+const TourApp &wz_host_app(void);
+// tour_parse with the host's names.
 bool wz_flow_parse(const char *text, int len, WzFlow *out, char *why, int whylen);
-// The built-in flow (host/app/wizardFlow.toml, compiled in as wizflow_default.inc).
-void wz_flow_default(WzFlow *out);
-// The flow file through `load` (WZ_FLOW_PATH: its length, -1 when there is none, -2 when it is there but cannot be read; at most cap bytes): WZF_FILE its steps
-// are in *out; WZF_NONE no file; WZF_BROKEN it cannot be read (second review nit 8), does not parse or is longer than WZ_FLOW_MAX (why says so); WZF_NOMEM no
-// buffer to read it. Not WZF_FILE: *out is empty, the caller runs the built-in flow.
-// The read buffer exists only for the call.
-enum { WZF_NONE = 0, WZF_FILE, WZF_BROKEN, WZF_NOMEM };
+// The built-in flows (host/app/wizardFlow.toml, host/app/updateFlow.toml, compiled in as wizflow_default.inc) and tours (host/app/tours/<name>.toml).
+enum { WZO_NEW = TO_NEW, WZO_UPDATE = TO_UPDATE, WZO_HAND = TO_HAND };
+void wz_flow_default(WzFlow *out);                  // the new installation's
+void wz_flow_builtin(int occasion, WzFlow *out);    // the built-in flow of that occasion
+bool wz_tour_builtin(const char *name, WzFlow *out);    // false: no built-in tour of that name
+int wz_tour_builtin_count(void);
+const char *wz_tour_builtin_name(int i);
+// A flow file through `load` (its length, -1 when there is none, -2 when it is there but cannot be read; at most cap bytes): WZF_FILE its steps are in *out;
+// WZF_NONE no file; WZF_BROKEN it cannot be read (T294 second review nit 8), does not parse or is longer than WZ_FLOW_MAX (why says so); WZF_NOMEM no buffer.
+enum { WZF_NONE = TFR_NONE, WZF_FILE = TFR_FILE, WZF_BROKEN = TFR_BROKEN, WZF_NOMEM = TFR_NOMEM };
 int wz_flow_read(int (*load)(char *buf, int cap), WzFlow *out, char *why, int whylen);
+// P1: the flow of an occasion: the first of the files (`load` by path: WZ_FLOW_PATH, WZ_UPDATE_PATH) whose `occasion` holds it, else the built-in one. *from:
+// the path it came from ("" built-in); a file that is there and does not parse is named in why (its flow is skipped) and the next one is tried.
+int wz_flow_pick(int (*load)(void *ctx, const char *path, char *buf, int cap), void *ctx, int occasion, WzFlow *out, const char **from, char *why, int whylen);
+// D13: the tour `name`: WZ_TOURS_DIR/<name>.toml when it is there and parses, else the built-in tour; false when neither (why says so).
+bool wz_tour_load(int (*load)(void *ctx, const char *path, char *buf, int cap), void *ctx, const char *name, WzFlow *out, char *why, int whylen);
 
 // ---- a core's .cfg (the picture step reads the value in force; the wizard never writes a core's .cfg, D7) -------------------------------------------
 // The value of `key` in [store] of the text (keys and stores compared as the core's reader does: case-blind, outer spaces ignored). False when it is not there.
@@ -74,5 +70,16 @@ struct WzCore {
 int wz_cores(CmFs &fs, WzCore *out, int max, int *found);
 // "/<medium>/cores/<file>"
 void wz_core_path(const WzCore &c, char *out, int cap);
+
+// ---- T299 S24: a coach step's text with the facts of the live ROM list -------------------------------------------------------------------------
+// The first core of the list (cm_rom_list) that misses a ROM file and has its folder (its line says "missing ...", not "no folder yet"), -1 when none does.
+int wz_rom_first_missing(const CmRomList &rl);
+// `in` with $romcore (that core's name, else its file), $rommissing (what it misses, cm_miss_text with the first name of each ROM and "(or another name)"
+// where it takes more: never cut), $romdir (its roms/ folder, "/SD/cores/c128/roms/"), $romcount ("3 ROM files are missing for VIC-20.": the list's red numbers
+// in one sentence), $romnofolder (a sentence on "no folder yet", empty while no core's line says it) and $romother (empty unless $rommissing says "(or another
+// name)") filled in. A text that names $romcore or $rommissing while no core with a folder misses a ROM is "No core misses a ROM file now." (S25; with a core that
+// has no folder: says so, S14); $romdir alone is then "the core's roms/ folder". Empty placeholders at the end leave no blank line (the built-in tours put them last; one in the middle leaves an empty line). Text without
+// a placeholder is copied.
+void wz_rom_text(const char *in, const CmRomList &rl, char *out, int cap);
 
 #endif

@@ -548,7 +548,7 @@ void up_result_page_ok(HcPage &pg, int &rl, const UpDone &d, const FwWriteResult
     }
     n++;                                                    // a blank row: the one thing to do stands apart
     rl = n++;
-    snprintf(a, sizeof(a), "Took %u s. Boot menu, cores and settings were not touched.", (unsigned)(ms / 1000));
+    snprintf(a, sizeof(a), "Took %u s. Boot menu, cores and settings were not touched. The next start shows what is new.", (unsigned)(ms / 1000));
     hp_line(&pg, n, HCT_MUTED, a);
     (void)r;
 }
@@ -805,6 +805,9 @@ bool UpdateJob::run()
         state = HCJ_RESULT;
         can_cancel = false;
         if (wr.ok) {
+            if (env.updated && !env.updated(env.ctx)) {           // T299 D15: the updater marks the update occasion in host.cfg
+                flog(env, "[host] update: host.cfg not marked, the next start shows no update tour");
+            }
             up_result_page_ok(pg, rl, done, wr, ms);
             rsub.begin(env, pg, rl, "the new version");
             HJ_SUB(rsub);

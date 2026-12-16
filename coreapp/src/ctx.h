@@ -62,6 +62,9 @@ struct CoreCtx {
     // T228 R1: the screen of the menu an operation asks for ("F1/timewarp", the operation menu.screen of a Home row or a hotkey), taken by the menu: it goes
     // there now, or when it opens (a hotkey while the core runs opens it). "" none.
     char want_screen[32];
+    // T305 S3: the fixed row of the menu (an EntryKind: Power cycle, Power off) whose question a hotkey raises, taken by the menu when it opens (it goes to the row and
+    // asks, MenuCtl::take_screen). 0 none.
+    uint8_t want_ask;
     // A question an operation puts to the person (ops_ask_text, ops_ask_list in ops_glue.h): the menu shows a text prompt or a list of choices and calls `op` again with
     // the answer ("phase" = the step to run next, "answer" = the text or the chosen value). kind: 0 none, 1 text, 2 secret text, 3 list (`src` is the state that holds the rows, picklist.h).
     struct {
@@ -82,7 +85,8 @@ struct CoreCtx {
     bool identity_refused;                // P1-4: the bitstream that runs is not the one TOML A names: no release path lets the core go, no poll starts (run.cc, boot.cc)
     char identity_why[240];               // the reason, as the start notice told it
     bool program_loaded;                  // a program the core needs (NES) is in; a hooks core's: what its program slot holds (program_sync, boot.h)
-    void (*after_op)(CoreCtx *c);         // T298: called by OpRegistry::run after every operation; program_sync (set by boot_start) does nothing on a task that does not hold the core lock (an operation a direct key row calls on the menu task)
+    void (*after_op)(CoreCtx *c);         // T298: called by OpRegistry::run after every operation that answers done (T312 final review A1: not while it answers `more`); program_sync (set by boot_start) does nothing on a task that does not hold the core lock (an operation a direct key row calls on the menu task)
+    int (*op_gate)(CoreCtx *c, const char *op, char *msg, int msglen);   // T312 (final review A5): asked by OpRegistry::run before every handler; non-zero (an OPE_* code, the reason in msg) refuses the call. boot_start sets mounts_op_gate (mediamounts.h)
     bool program_slot_told;               // T298: the console said that no [mount] slot takes the program type (once)
     char notice[200];                     // one line for the screen from a service (a failed write-back), told once
     bool notice_pending;

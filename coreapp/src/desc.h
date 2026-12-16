@@ -174,6 +174,9 @@ struct FileAction {
     const char *repeat_op;
     int16_t index;
     bool show;
+    // T312 (`job = true`, flag bit 3): the menu runs the operation as its job (MenuCtl::run_action_inner, tick): with CoreCtx::job_step set, called again while it answers `more`,
+    // the row "Loading <file>" with CoreCtx::job_pct and the bar, <- cancels (CoreCtx::job_cancel). Never with ask, repeat_op or show (descrec.cc, desc_check.cc). Last, as show.
+    bool job;
 };
 
 struct FileType {
@@ -251,9 +254,18 @@ struct MountSlots {
     const char *(*spec)(CoreCtx *c, int i);
     // Mounts `spec` into slot i, replacing what is there (D1: the old medium is written back and let go first). 0, or 1 and the reason in msg; a slot that
     // cannot take the medium keeps what it held. While c->media_restoring is set the machine is held and is released later by the caller: no reset, no release.
+    // T312: a slot that `steps` may answer SLOT_MORE (core_hooks.h) while c->job_step is set: one chunk is loaded, the caller calls again with the same slot and
+    // spec; a call with c->job_cancel set lets go of the partial load, leaves the slot empty and answers 0. Only mediamounts.cc sets c->job_step around this call: the
+    // restore at the start with a screen (mount_restore), the menu's config job (config_mount), and the cancel of a config load that waits (config_cancel_slot, with
+    // c->job_cancel too, from mounts_pass, config_save, config_load and config_load_job, where nothing is shown). Every other caller, config.load's own mounts among
+    // them, leaves it clear and never sees SLOT_MORE.
     int (*mount)(CoreCtx *c, int i, const char *spec, char *msg, int msglen);
     // Empties slot i (written back first). 0, or 1 and the reason in msg (the medium stays).
     int (*eject)(CoreCtx *c, int i, char *msg, int msglen);
+    // T312: mount may answer SLOT_MORE: the slots of a hooks library whose table sets CoreHooks::slot_steps (hookhost.cc hooks_bind). False for an engine compiled into
+    // the app and for a library that does not say so: it never steps, and the base does not set c->job_step around its mount (an operation it calls inside may read the
+    // flag). Last, so the positional initialisers stay as they are.
+    bool steps;
 };
 
 // ---- the core ---------------------------------------------------------------------------------------------------------------

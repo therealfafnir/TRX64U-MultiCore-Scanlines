@@ -6,7 +6,7 @@
 # The key is the content of everything these tests read (the same application trees as ci/apptests.sh's common list, plus the benches themselves and
 # the helpers they call): a stage whose key has a PASS marker ends at once ("from cache"), and inside a stage that has to run each suite, bench and
 # negative control is a cached unit of its own (tests/ctlcache.sh, T100 D14), so a run says what it ran and why.
-# Every part runs even when an earlier one failed; a red part turns the stage red at its end (T174 D4: no deferred verdict).
+# A red part turns the stage red at its end (T174 D4: no deferred verdict); red host tests (ci/apptests.sh) end it before the benches (T300 D4).
 #
 #   ci/render.sh                 the stage as CI runs it
 #   ci/render.sh --key           print the stage key and stop
@@ -68,7 +68,10 @@ fi
 # (tools/dev.sh integrate) or when there is no plan (plan_has answers yes). Otherwise they are skipped out loud and no PASS marker is written for the
 # stage - the nightly run on main and `dev.sh integrate` run them. The host tests above run either way (their own tiers and caches).
 benches=1
-if [ -z "$force" ] && ! plan_has fundamental; then
+if [ "$fails" -gt 0 ]; then
+  benches=""   # T300 D4: a red host test ends the stage; the run is red either way and the benches would only delay the cancel (T239.5 D25)
+  echo "=== render: render benches and file benches NOT run: the host tests are red" >&2
+elif [ -z "$force" ] && ! plan_has fundamental; then
   benches=""
   echo "=== render: render benches and file benches SKIPPED: nothing fundamental touched on this branch (ci/fundamental.txt); they run on main, at night and with ci/render.sh -f" >&2
 fi

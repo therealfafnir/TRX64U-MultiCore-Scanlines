@@ -46,6 +46,7 @@ typedef struct SvcCtx {
     // .cor (JTAG, developer) or the path does not fit n; out is then "". The core folder and roms, saves, configs are made by the base at the start when the medium can be written; another sub folder is the library's to make. Task: any.
     bool (*core_folder)(const char *sub, char *out, int n);
     // The progress protocol of a write in steps (CoreCtx::job_step, job_cancel, job_pct, job_path; the menu's start_job, newdisk.cc is the pattern).
+    // Base 4.2 (T312): the same three serve a load in steps too: a file action's job and a stepped slot_mount, api.md 6.8.7 and 9.7.11.
     // job_step: true when the menu steps this operation: do one chunk per call and answer `more` in the OpResult until done; false: run every chunk in this
     // call. Task: lock, inside the operation's handler.
     bool (*job_step)(void);

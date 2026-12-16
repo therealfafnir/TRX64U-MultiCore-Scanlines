@@ -4,20 +4,25 @@
 #include "config.h"
 #include "hostcfg.h"
 #include "init_function.h"
+#include "gitinfo.h"
 #include <stdio.h>
+#include <string.h>
 #include <strings.h>
 
 #define CFG_SETUP_WIZARD 0x01
+#define CFG_SETUP_VERSION 0x02
 
-// T294 D20: the occasion whose wizard is pending. none (the default, also a host.cfg without [Setup]: an update from 0.3.1) - nothing is due; new - written by
-// the boot that makes host.cfg, whatever kind of boot it is: the setup wizard is due; update - the occasion of an update: nothing in 0.3.2 sets it and no flow
-// plays it, so it counts as none and is left as it is (who sets it and the update flow: T299, for 0.3.3). F8 > Setup neither reads nor writes it.
+// T294 D20: the occasion whose wizard is pending. none (the default) - nothing is due; new - written by
+// the boot that makes host.cfg, whatever kind of boot it is: the setup wizard is due; update - the occasion of an update: the update flow is due (T299 S2),
+// written by the updater (T299 D15: the host's .txu install, mark_update below, and update_trx.cc) and by the host itself at a boot that finds another
+// Version than its own (T299 D15.1, init below). F8 > Setup neither reads nor writes it.
 enum { WIZ_NONE = 0, WIZ_NEW, WIZ_UPDATE };
 static const char *wizard_items[] = { "none", "new", "update" };
 
 static struct t_cfg_definition setup_config[] = {
-    { CFG_SETUP_WIZARD, CFG_TYPE_ENUM, "Wizard", "%s", wizard_items, WIZ_NONE, WIZ_UPDATE, WIZ_NONE },
-    { CFG_TYPE_END,     CFG_TYPE_END,  "",       "",   NULL,         0,        0,          0 }
+    { CFG_SETUP_WIZARD,  CFG_TYPE_ENUM,   "Wizard",  "%s", wizard_items, WIZ_NONE, WIZ_UPDATE, WIZ_NONE },
+    { CFG_SETUP_VERSION, CFG_TYPE_STRING, "Version", "%s", NULL,         0,        47,         (long)"" },   // T299 D15.1: the host application that ran last
+    { CFG_TYPE_END,      CFG_TYPE_END,    "",        "",   NULL,         0,        0,          0 }
 };
 
 class HostSetupConfig : ConfigurableObject {
@@ -26,19 +31,39 @@ public:
     {
         // D20: the boot that makes host.cfg (the file was not there: hostcfg_is_new) writes new into it - the store's take-over saves its defaults into the new
         // file at the registration below, so new is its default in that boot only. Any kind of boot (the recovery program's start too, which takes no direct
-        // phase): the wizard stays due until a direct phase writes none. An existing file without the section (an update) reads none.
+        // phase): the wizard stays due until a direct phase writes none. An existing file without the section (an update) reads none here; the version check below then turns it into update.
         setup_config[0].def = hostcfg_available() && hostcfg_is_new() ? WIZ_NEW : WIZ_NONE;
         cfg = ConfigManager :: getConfigManager()->register_store(0x48535402, "Setup", setup_config, this);
         cfg->set_effectuated();
+        // T299 D15.1: a boot that finds host.cfg with another [Setup] Version than this host's (no Version at all: written by 0.3.2 or older; a build stamp
+        // that differs counts) is the first start after an update, whatever way the files came: the update flow is due once. A new file is not an update, and
+        // a pending new stays (the setup wizard is the larger flow). The version is stored in every case, so the next boot finds it equal. An unreadable
+        // host.cfg: nothing to compare or write.
+        if (hostcfg_available() && strcmp(cfg->get_string(CFG_SETUP_VERSION), APP_VERSION_STRING)) {
+            if (!hostcfg_is_new() && cfg->get_value(CFG_SETUP_WIZARD) == WIZ_NONE) {
+                cfg->set_value(CFG_SETUP_WIZARD, WIZ_UPDATE);
+            }
+            cfg->set_string(CFG_SETUP_VERSION, APP_VERSION_STRING);
+            if (hostcfg_save(cfg)) {
+                cfg->set_need_flash_write(false);
+            }
+        }
     }
-    // D20: the file says new; an unreadable host.cfg: nothing can be trusted or written, no wizard
-    bool due() { return cfg && hostcfg_available() && cfg->get_value(CFG_SETUP_WIZARD) == WIZ_NEW; }
-    bool mark()
+    // D20: the file says new (T299 S2: or update); an unreadable host.cfg: nothing can be trusted or written, no wizard
+    int occasion()
+    {
+        int v = cfg && hostcfg_available() ? cfg->get_value(CFG_SETUP_WIZARD) : WIZ_NONE;
+        return v == WIZ_NEW ? 1 : v == WIZ_UPDATE ? 2 : 0;                   // tour.h TO_NEW, TO_UPDATE
+    }
+    bool due() { return occasion() != 0; }
+    bool mark() { return put(WIZ_NONE); }
+    bool mark_update() { return put(WIZ_UPDATE); }
+    bool put(int v)
     {
         if (!cfg) {
             return false;
         }
-        cfg->set_value(CFG_SETUP_WIZARD, WIZ_NONE);
+        cfg->set_value(CFG_SETUP_WIZARD, v);
         bool ok = hostcfg_save(cfg);              // the backend's save with its answer (ConfigStore::write gives none); the board always has the host.cfg backend
         if (ok) {
             cfg->set_need_flash_write(false);
@@ -51,7 +76,9 @@ static HostSetupConfig hostSetupConfig;
 InitFunction init_hostsetupcfg("Host setup state", [](void *, void *) { hostSetupConfig.init(); }, NULL, NULL, 21);
 
 bool hs_wizard_due(void) { return hostSetupConfig.due(); }
+int hs_wizard_occasion(void) { return hostSetupConfig.occasion(); }
 bool hs_wizard_mark(void) { return hostSetupConfig.mark(); }
+bool hs_wizard_mark_update(void) { return hostSetupConfig.mark_update(); }
 
 // T297 D16: [Start] Core program (hostsetup.h hs_app_flash): "SD card" (the default, also a host.cfg without [Start]) or "Flash".
 #define CFG_START_APP 0x01

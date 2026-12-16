@@ -35,6 +35,8 @@ tests/ctlcache.sh
 tests/ctlcache.py
 tests/readlog.c
 tests/parallel.sh
+tests/ccwrap.sh               # T300 D2: the compiler wrapper of the suites, and its manifest check
+tests/ccwrap_selftest.sh
 tests/lvgl_objs.sh
 ci/lib.sh
 host-app/target/u64ii/riscv/coreapp/Makefile

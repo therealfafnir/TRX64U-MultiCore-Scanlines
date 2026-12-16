@@ -14,6 +14,7 @@
 
 enum MenuStage {
     KS_FIND = 0,        // T192.4: the search overlay is open: it owns every key (D3)
+    KS_TOUR,            // T299 P3, P7: the core's tour is up: RETURN next, LEFT back, ESC ends; a key the step waits for or passes goes on to the view's stages
     KS_WIZARD,      // the pad mapping wizard asks for the keys
     KS_ALIAS,           // a key that is another key (the C64's left arrow is ESC), except where the monitor owns it
     KS_VIEWER,          // the file viewer (View, Hex View)
@@ -67,6 +68,8 @@ enum MenuIntentId {
     MI_CTRL,            // T228 R21: C= + letter (arg) runs the node whose ui `ctrl` is that letter; Z is the fixed Restart core; declines where there is none
     MI_FIND_OPEN,       // T192.4: C= SPACE opens the search overlay; declines where a text field, a job, a picker or an application's screens hold the keys
     MI_FIND_KEY,        // T192.4: a key of the open overlay (find.h find_key)
+    MI_TOUR_NEXT, MI_TOUR_BACK, MI_TOUR_END,   // T299 D6: RETURN next (never the view's RETURN), LEFT back, ESC / RUN/STOP ends
+    MI_TOUR_KEY,        // T299 P7: any other key: resolved in the view's stages; the step's wait or allow names it (tour.h tour_coach_key), else the panel says which key works
     MI_COUNT
 };
 

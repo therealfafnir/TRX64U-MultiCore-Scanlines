@@ -53,6 +53,10 @@ const UiAppPlatform *uiapp_board_platform();     // uiapp_board.cc: FreeRTOS
 void uiapp_init(CoreCtx *c, const UiAppEnv *env, const UiAppPlatform *plat);
 // The service of the core app; null before uiapp_init.
 UicService *uiapp_service();
+// T299 P6, P11: the UI service's id of row i of the page the menu shows (the snapshot's rule, ordinals included; false: no such row), and the row whose id is
+// `id` (-1: none, or hidden). A core's tour names a row by it (`item:<id>`); neither needs the service started.
+bool uiapp_row_id(MenuCtl *m, int i, char *out, int cap);
+int uiapp_row_of_id(MenuCtl *m, const char *id);
 // The menu task, once per pass: `changed` says the screen was redrawn or a key was taken (the revision grows), then the service runs.
 // Returns true when a remote intent was applied: the screen has to be drawn again.
 bool uiapp_pass(bool changed);

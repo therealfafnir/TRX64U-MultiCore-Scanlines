@@ -36,7 +36,8 @@ fi
 # the concern
 half=$(( (cpus + 1) / 2 ))
 case "$child" in
-  apptests) if [ -d /cache ]; then heavy_lock; fi; cmd=(env "JOBS=${JOBS:-$half}" "$HERE/render.sh") ;;     # a slot and half the machine: the sims take the other half
+  apptests) aj=$cpus; if [ -d /cache ]; then heavy_lock; aj=$half; fi   # the builder: a slot and half the machine (the sims take the other half); T300 D3: a runner of its own, all of it
+            cmd=(env "JOBS=${JOBS:-$aj}" "$HERE/render.sh") ;;
   images)   cmd=("$HERE/trxapps.sh") ;;
   emu)      need_stage trxapps >/dev/null || exit 1
             cmd=(env "EMU_IMAGES=$HANDOFF/trxapps" "$HERE/apptests.sh" --tier integration hostapp_emu) ;;

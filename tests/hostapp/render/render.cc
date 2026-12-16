@@ -1530,7 +1530,7 @@ static void scenarios_t139(const char *out)
     CHECK(has("view=4 ") && has("foot='UP/DOWN select    LEFT/RIGHT or RETURN change    V picture'"));
     char se[1024];
     hostui_test_settings(se, sizeof(se));
-    CHECK(!strcmp(se, "sel=0|Boot behaviour=Auto|Core program=SD card|Picture=from the screen: 576p / 480p|Analogue out=RGB|A/V colour=Auto|Protect Flash from updates=on|WiFi=open|FTP service=on, port 21, no password|Inspect .cfw/.ue2 for ESP32=open|Cores and ROMs=open|Setup=open|Bug report=write to SD/USB|") ||
+    CHECK(!strcmp(se, "sel=0|Boot behaviour=Auto|Core program=SD card|Picture=from the screen: 576p / 480p|Analogue out=RGB|A/V colour=Auto|Protect Flash from updates=on|WiFi=open|FTP service=on, port 21, no password|Inspect .cfw/.ue2 for ESP32=open|Cores and ROMs=open|Setup=open|Bug report=write to SD/USB|Power cycle=|Power off=|") ||
           (printf("settings: %s\n", se), false));                       // T290 D8 S18: one row for the boot behaviour, no autostart rows
     g_saves = 0; g_state_saves = 0;
     hostui_test_key(KEY_RETURN);                                         // Auto -> Last
@@ -1612,6 +1612,51 @@ static void scenarios_t139(const char *out)
         FILE *rf = fopen(rp, "wb");
         if (rf) { fwrite(g_rep_text.data(), 1, g_rep_text.size(), rf); fclose(rf); }
         printf("T162: the report the menu wrote (%d bytes) is in %s\n", (int)g_rep_text.size(), rp);
+    }
+    // ---- T305 S2, S5: F8 ends in Power cycle and Power off; RETURN asks, a second RETURN runs it once, every other key runs nothing
+    {
+        hostui_test_init("default=0\ncore=/SD/cores/trx64.cor|C64||0\n");
+        hostui_test_key(KEY_F8);
+        hostui_test_settings(se, sizeof(se));
+        CHECK((strstr(se, "|Bug report=") && strstr(se, "|Power cycle=|Power off=|") && !strcmp(strstr(se, "Power off=|"), "Power off=|")) || (printf("settings: %s\n", se), false));    // S2: the last two rows, in this order
+        g_esp_ok = true; g_esp_calls = 0; g_esp_off_calls = 0;
+        auto power_row = [](const char *nm) { for (int u = 0; u < 16; u++) hostui_test_key(KEY_UP); set_pick(nm); };      // UP does not wrap: from the top down to the row
+        power_row("Power cycle");
+        hostui_test_key(KEY_RETURN);
+        CHECK(has("Power cycle? RETURN = yes, ESC = no") && g_esp_calls == 0 && g_esp_off_calls == 0);   // the question, nothing run yet
+        {
+            extern const char *hostui_test_foot(void);
+            CHECK(!strcmp(hostui_test_foot(), "RETURN yes    ESC no") || (printf("foot: %s\n", hostui_test_foot()), false));      // review: the bar says the question's keys, not F8's
+            char pd[4096] = "";
+            for (int k = 0; k < HC_NPAGES; k++) if (!strcmp(HC_PAGES[k].id, "settings")) HC_PAGES[k].dump(pd, sizeof(pd));
+            CHECK((!strncmp(pd, "page settings|", 14) && strstr(pd, "|RETURN yes    ESC no\n")) || (printf("dump: %.120s\n", pd), false));   // the page dump's foot is the screen's
+        }
+        hostui_test_key(KEY_RETURN);
+        CHECK(g_esp_calls == 1 && g_esp_off_calls == 0 && has("Power cycle requested") && !has("Power cycle? RETURN"));
+        power_row("Power off");
+        hostui_test_key(KEY_RETURN);
+        CHECK(has("Power off? RETURN = yes, ESC = no") && g_esp_calls == 1 && g_esp_off_calls == 0);
+        hostui_test_key(KEY_RETURN);
+        CHECK(g_esp_calls == 1 && g_esp_off_calls == 1 && has("Power off requested"));
+        const int keys[] = { KEY_ESCAPE, KEY_LEFT, 'x' };                    // S5: ESC, LEFT and a letter end the question and run nothing
+        for (int r = 0; r < 2; r++) {
+            for (unsigned i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
+                power_row(r ? "Power off" : "Power cycle");
+                int c0 = g_esp_calls, o0 = g_esp_off_calls;
+                hostui_test_key(KEY_RETURN);
+                CHECK(has(r ? "Power off? RETURN = yes, ESC = no" : "Power cycle? RETURN = yes, ESC = no"));
+                hostui_test_key(keys[i]);
+                CHECK(g_esp_calls == c0 && g_esp_off_calls == o0 && has("Not done. Nothing was changed.") && !has("RETURN = yes, ESC = no"));
+                hostui_test_settings(se, sizeof(se));
+                CHECK(strstr(se, r ? "sel=13|" : "sel=12|"));                    // still on the row
+            }
+        }
+        g_esp_ok = false;                                                  // a refusal says why
+        power_row("Power cycle");
+        hostui_test_key(KEY_RETURN); hostui_test_key(KEY_RETURN);
+        CHECK(has("Power cycle failed: the ESP32 control module did not answer"));
+        g_esp_ok = true;
+        printf("T305 host: power rows checked, fails so far %d\n", fails);
     }
     // the screens: the rename field, the target pick
     hostui_test_init(cfg3);
@@ -3067,7 +3112,7 @@ static std::vector<uint8_t> slurp(const std::string &path)
 static bool set_pick(const char *name)
 {
     char buf[1024];
-    for (int guard = 0; guard < 14; guard++) {
+    for (int guard = 0; guard < 16; guard++) {
         hostui_test_settings(buf, sizeof(buf));
         int sel = 0;
         sscanf(buf, "sel=%d|", &sel);
@@ -3855,7 +3900,7 @@ static void nolock_scenario(const char *out)
     hostui_test_key(KEY_F8);
     char se[1024], p[512];
     hostui_test_settings(se, sizeof(se));
-    CHECK(!strcmp(se, "sel=0|Boot behaviour=Auto|Core program=SD card|Picture=from the screen: 576p / 480p|Analogue out=RGB|A/V colour=Auto|WiFi=open|FTP service=on, port 21, no password|Inspect .cfw/.ue2 for ESP32=open|Cores and ROMs=open|Setup=open|Bug report=write to SD/USB|") ||
+    CHECK(!strcmp(se, "sel=0|Boot behaviour=Auto|Core program=SD card|Picture=from the screen: 576p / 480p|Analogue out=RGB|A/V colour=Auto|WiFi=open|FTP service=on, port 21, no password|Inspect .cfw/.ue2 for ESP32=open|Cores and ROMs=open|Setup=open|Bug report=write to SD/USB|Power cycle=|Power off=|") ||
           (printf("settings: %s\n", se), false));
     CHECK(!strstr(se, "Protect Flash"));
     snprintf(p, sizeof(p), "%s/t152_nolock_settings.png", out); png(p, 2);
@@ -3867,6 +3912,7 @@ static void nolock_scenario(const char *out)
 #define MCHECK(c) do { checks++; if (!(c)) { printf("FAIL MODES %s:%d %s\n", __FILE__, __LINE__, #c); fails++; } } while (0)
 extern void hostui_test_mode(int sys, int hdmi);
 extern bool hostui_test_set_geo(int which, int *x1, int *y1, int *x2, int *y2);
+extern bool hostui_test_set_label(int i, int which, int lab[4], int bx[4], int *bw, bool *over_marks);
 extern const char *hostui_test_set_text(int which);
 extern void hostui_test_panels_hide(void);
 extern void hostui_test_start_panel(void);
@@ -3954,14 +4000,34 @@ static void modes_pages(const char *out)
         MCHECK(!strcmp(hostui_test_net_text(98), "on, port 21, password set"));
         g_ftp = { true, FTPSTATE_PORT, false }; hostui_test_chips(true);
         hostui_test_view(4); page("settings");
-        {   // S9 (R1, R2): the page's list (12 rows, T290 D8: one boot row, T294: Setup, T297 D16: Core program); every row selected in turn: the rows, the info text and the note lie inside the page, none over another
+        {   // S9 (R1, R2): the page's list (14 rows, T290 D8: one boot row, T294: Setup, T297 D16: Core program, T305: Power cycle, Power off); every row selected in turn: the rows, the info text and the note lie inside the page, none over another
             hostui_test_key(KEY_RETURN);                                  // Boot behaviour Last: its note is up
             int x1, y1, x2, y2, px1, py1, px2, py2, nrows = 0, last_y2 = 0;
             MCHECK(hostui_test_set_geo(-3, &px1, &py1, &px2, &py2));
             MCHECK(hostui_test_set_geo(-2, &x1, &y1, &x2, &y2) && hostui_test_set_text(-2)[0] && y2 <= py2);
             MCHECK(!hostui_test_set_text(-1)[0]);                         // the note stands in place of the info text, not over it
             for (int i = 0; hostui_test_set_geo(i, &x1, &y1, &x2, &y2); i++) { nrows++; last_y2 = y2; MCHECK(y2 <= py2); }
-            MCHECK(nrows == 12);
+            MCHECK(nrows == 14);
+            {   // T305 (third review): each row's name and value label lie inside its box. LVGL draws a child only inside its parent's rectangle (the
+                // 1 px border included), so a label that reaches past the box loses those pixel rows: the 480p cut of 57df8c159 (label 1 px below the box).
+                // And the labels are drawn over the row's selection frame, so its bottom bar hides no descender of the selected row.
+                int cut = 0, under = 0, lab[4], bx[4], bw = 0;
+                bool over = false;
+                for (int i = 0; i < nrows; i++)
+                    for (int w = 0; w < 2; w++) {
+                        MCHECK(hostui_test_set_label(i, w, lab, bx, &bw, &over));
+                        if (lab[0] < bx[0] || lab[1] < bx[1] || lab[2] > bx[2] || lab[3] > bx[3]) {
+                            cut++;
+                            printf("FAIL MODES %s row %d %s label [%d,%d - %d,%d] outside its box [%d,%d - %d,%d]\n", md.name, i, w ? "value" : "name",
+                                   lab[0], lab[1], lab[2], lab[3], bx[0], bx[1], bx[2], bx[3]);
+                        }
+                        under += !over;
+                    }
+                MCHECK(cut == 0 && under == 0);
+                MCHECK(hostui_test_set_label(0, 0, lab, bx, &bw, &over));
+                printf("T305 F8 rows %-8s box %d high, border %d, label %d high at box rows %d..%d: %d of %d labels outside their box, %d under the frame\n", md.name,
+                       bx[3] - bx[1] + 1, bw, lab[3] - lab[1] + 1, lab[1] - bx[1], lab[3] - bx[1], cut, 2 * nrows, under);
+            }
             for (int i = 0; i < nrows; i++) {
                 int hx1, hy1, hx2, hy2;
                 MCHECK(hostui_test_set_geo(-1, &hx1, &hy1, &hx2, &hy2) && hy1 > last_y2 && hy2 <= py2);       // the info text under the last row, inside the page

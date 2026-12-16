@@ -489,8 +489,14 @@ std::string g_rig_host_system = "PAL 50 Hz";
 bool g_rig_app_flash;                                    // T297 D16: [Start] Core program, "SD card" (false) as host.cfg's default
 bool hs_app_flash(void) { return g_rig_app_flash; }
 bool hs_app_flash_set(bool flash) { g_rig_app_flash = flash; return true; }
+int g_rig_setup_occ = 1;                                 // T299: the occasion --first-start names (1 new, 2 update: tour.h TO_*)
 bool hs_wizard_due(void) { return g_rig_setup_due; }
+int hs_wizard_occasion(void) { return g_rig_setup_due ? g_rig_setup_occ : 0; }
 bool hs_wizard_mark(void) { g_rig_setup_due = false; g_rig_setup_marks++; return true; }
+// T299 D15: the .txu install's mark belongs to host.cfg and the next real start; the rig counts it and leaves its own first-start flag alone (a .txu page of the
+// render bench made every later hostui_test_init open the update flow, which took the keys of T271's config page)
+int g_rig_update_marks;
+bool hs_wizard_mark_update(void) { g_rig_update_marks++; return true; }
 bool hs_item_get(const char *section, const char *item, char *out, int cap)
 {
     if (strcasecmp(section, "Video") || strcasecmp(item, "System")) return false;
@@ -649,6 +655,17 @@ bool esp_power_cycle(const char **why)
 {
     g_esp_calls++;
     g_esp_tick = g_bench_ticks;
+    if (!g_esp_ok) {
+        *why = "the ESP32 control module did not answer";
+        return false;
+    }
+    return true;
+}
+// T305: the power off through the same module; counted apart from the power cycle
+static int g_esp_off_calls;
+bool esp_power_off(const char **why)
+{
+    g_esp_off_calls++;
     if (!g_esp_ok) {
         *why = "the ESP32 control module did not answer";
         return false;

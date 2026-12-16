@@ -13,7 +13,8 @@
 #include <strings.h>
 
 #define CONFIG_NAME_MAX 32          // D11: a name of up to 32 characters (it travels in the hand-over page's config[48])
-#define CONFIGS_MAX 16              // D11: at most 16 configs per core
+#define CONFIGS_MAX 64              // D11, T307 D5: at most 64 configs per core (loading and saving; the host's config overlay holds the same list)
+#define CONFIG_DIR_ENTRIES (2 * CONFIGS_MAX)   // T307 D5: the entries one listing of configs/ or media/ reads: the configs and what lies beside them (a save's .bak/.tmp, other files)
 #define CONFIG_DIR "configs"
 #define CONFIG_EXT ".cfg"
 #define CONFIG_LEGACY_DIR "media"

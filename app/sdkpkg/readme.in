@@ -13,7 +13,7 @@ It also names the SHA-256 of the public headers (`api_headers_sha256`, see "The 
 | Folder | Content |
 |---|---|
 | `api.md` | The API of the core application: the entry points, the call tables, the operation types and the record of a library. Read it before the headers. |
-| `include/` | The headers a library or an application includes: `libapi.h` and everything it includes (`svctab.h`, `ops.h`, `fsif.h`, the call tables of base 3.3 `svc_sync.h`, `svc_settings.h`, `svc_ctx.h`, `svc_io.h`, `svc_board.h`, `svc_overlay.h`, `svc_fs.h`, `svc_sys.h`; of base 3.4: `svc_wb.h`), `libfmt.h`, `libslot.h`, `glue.h`, `u2p_app.h`, `u2p_ui.h`, `hidden.h`, `textgrid.h`, `core_hooks.h`, `coredlg.h` and the export tables of the shared libraries (`c64cart_api.h`, `cbm1541_api.h`, `cbmprg_api.h`, `sid_api.h`, `tempdisk_api.h`, `mouse_api.h`, `pad_api.h`, `padkeys_api.h`). Their hash, comments and white space taken out, is `api_headers_sha256` in `VERSION`. |
+| `include/` | The headers a library or an application includes: `libapi.h` and everything it includes (`svctab.h`, `ops.h`, `fsif.h`, the call tables of base 3.3 `svc_sync.h`, `svc_settings.h`, `svc_ctx.h`, `svc_io.h`, `svc_board.h`, `svc_overlay.h`, `svc_fs.h`, `svc_sys.h`; of base 3.4: `svc_wb.h`), `libfmt.h`, `libslot.h`, `glue.h`, `u2p_app.h`, `u2p_ui.h`, `hidden.h`, `textgrid.h`, `core_hooks.h`, `coredlg.h`, `tour.h` and `coretour.h` (the tour player, T299) and the export tables of the shared libraries (`c64cart_api.h`, `cbm1541_api.h`, `cbmprg_api.h`, `sid_api.h`, `tempdisk_api.h`, `mouse_api.h`, `pad_api.h`, `padkeys_api.h`). Their hash, comments and white space taken out, is `api_headers_sha256` in `VERSION`. |
 | `mk/` | `lib.mk` (an image of kind lib, which base 4.0 refuses, or an application with `LIB_KIND = app`), `app.mk` (an application of C files), `lib.ld` (the linker script), `sdkroot.mk` (finds the package), `appflags.mk` and `appbuild.mk` (the app of a core, run by `tools/app_build.py build`). Both build with tail calls off, so a call into the base carries the return address of the image that makes it (the account of an allocation, a socket or a job). |
 | `sdk/` | The C sources that `app.mk` links into an application. `lib.mk` links `sdk/libc.c` when `LIB_LIBC = 1`. |
 | `test/` | `drv_fake.h`, the register fake of a native test (`api.md` 6.17.7): built with `-DDRV_PTR_HEADER='"drv_fake.h"'`, every register access of the generated driver table lands in one array the test defines. |
@@ -97,7 +97,7 @@ is a call the base makes itself. The library that is the whole code of a core is
 This package is base API @ABI_MAJOR@.@ABI_MINOR@. The same number is `U2A_ABI_MAJOR` and `U2A_BASE_MINOR` in `include/libfmt.h`, the `base_api` line of
 `base/version.toml` (the base of this package), and the `base_api` line of `VERSION`. A file says in `LIB_NEEDS` (`APP_NEEDS`)
 (`base>=@ABI_MAJOR@.@ABI_MINOR@`) which base API it needs; the loader refuses a file that needs a newer base, with a message that names both versions
-("needs base 4.2, this base is 4.1"), and a file built for another major (a file of major 3 is refused: build it again against this package).
+("needs base 4.3, this base is 4.2"), and a file built for another major (a file of major 3 is refused: build it again against this package).
 
 The public headers of this package are the files of `include/`. Their content hash, comments and blanks left out, starts with `@API_HASH@`.
 In the source repository a lock file holds that hash for every version, and the lint is red when the headers of a released version change. There is one base minor per SDK release: what is added before the release stays under the coming minor (SDK 0.2.0 is base 3.2).
@@ -263,13 +263,38 @@ Base API 4.0 is a new major. A library or an application of major 3 is refused: 
   time. A test builds its own class derived from `CoreDialogs` and scripts the answers (`api.md` 9.8.13).
 
 
+## What is new in 0.6.4 (base API 4.2, T312)
+
+The base API is 4.2 (4.1 is released with SDK 0.6.1 to 0.6.3 and stays as it was). A library built against 4.0 or 4.1 loads and runs on 4.2 unchanged.
+
+- **Progress while a core loads a large file (T312, `api.md` 6.8.7, 9.7.11, 4.14.9 to 4.14.11).** A `[[filetype.action]]` of the core's description takes `job = true`:
+  the menu runs its operation as a job (called again while it answers `more`, the row `Loading <file name>` with the percentage and the bar, `<- cancels` in the status
+  line, `closes_menu` once the load is in); a `[[media]]` entry whose `mount` names it runs the same job; a menu that closes with the load half in has the base cancel
+  it at the next write-back pass. A hooks library whose `CoreHooks` table sets the new last member `slot_steps` may answer `SLOT_MORE` from `slot_mount`
+  (`core_hooks.h`) while `ctx.job_step()` is true: the restore of the stored mounts at the start shows `Loading` on the boot screen, and `Load config...` runs as the
+  menu's job (`config.load_job`; `config.load` still loads in one call). `config.load_job` is for the menu only: a call that is not the menu's job's (REST, the remote
+  UI, a library) is refused, and a library calls `config.load`. While that load waits, `config.load` and `config.save` are refused (a save would store the half-loaded
+  slots). <- cancels on all three paths and leaves the slot empty; a cancelled config stores nothing.
+  A stepped `slot_mount` whose reported progress (percentage or path) does not change for 256 answers is cancelled (`api.md` 4.14.11.4: the size of a chunk). A library
+  answers `SLOT_MORE` only on a base of 4.2 or later (`api->abi_minor >= 2`). A library built against 4.1 or earlier (its table ends before `slot_steps`) or one that
+  leaves `slot_steps` 0 is never stepped: its `slot_mount` sees `ctx.job_step()` false and loads in one call, as on 4.1.
+- **`OpResult.queue_full` (`ops.h`, `api.md` 5.4.6, 4.14.9.4).** True when the executor did not queue a call because its queue was full (`OPE_BUSY`, the handler did not
+  run); a handler's own `OPE_BUSY` leaves it false. The menu's job makes a call again only in the first case; an operation of a job that answers `OPE_BUSY` itself ends
+  the job with its message. The member sits in the padding after `msg`: `OpResult` keeps its size and layout.
+
 ## What is new in 0.6.3 (base API 4.1)
 
-A fix; the base API stays 4.1.
+A fix and the power rows of T305; the base API stays 4.1.
 
 - **RUN/STOP in the dialog `ROM files` no longer locks the libraries out.** The way back to the host before a start finished left the crash
   guard's counter (`lib_attempt=1` in the host's `boot.cfg`) set, so every later start skipped the libraries and then stopped on an operation
   of a skipped library ("no operation"). The way back now clears the counter; a start message of a start whose libraries were skipped says so.
+- **Power cycle and Power off of every core (`api.md` 4.16.4.5, 6.15.1a).** The base registers the operations `board.power_cycle` and `board.power_off`: the ESP32 control
+  module has to answer first, the mounted media are written back, then the board is switched off and on, or off. F8 System > Actions has both rows after `Return to host menu`,
+  and each asks first; `POST /v1/ops/board.power_cycle` and `board.power_off` answer 202 and the screen asks. A library calls these operations instead of sending the commands itself.
+- **Two hotkey rows (`api.md` 6.15.1).** `Hotkey power cycle` and `Hotkey power off` on the Hotkeys page, with no default key; a learned key opens the menu with the question up.
+- **One row per label in F8 System (`api.md` 6.15.1a).** A fixed row of the System tab is left out where the core's own tree has a node of the same kind with the same
+  label in that tab that always shows (no `when_state`, no `hide`); for `Power cycle` and `Power off` the base's hotkey row of the action goes with it.
 
 ## What is new in 0.6.2 (base API 4.1)
 

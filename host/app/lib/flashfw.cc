@@ -808,3 +808,69 @@ bool fw_flash_app_crc(Flash *fl, uint32_t *len, uint32_t *crc)
     *crc = c;
     return true;
 }
+
+// ---- T304: the config sectors ----------------------------------------------------------------------------------------------------------------------------------
+static_assert(FW_CONFIG_ADDR + FW_CONFIG_LEN == 0x1000000u, "the config sectors are the last 24 sectors of the 16 MiB chip");
+static_assert(FW_CONFIG_ADDR % FW_SECTOR == 0 && FW_CONFIG_LEN % FW_SECTOR == 0, "the config sectors are whole sectors");
+
+bool fw_read_config(Flash *fl, uint8_t *buf)
+{
+    for (uint32_t off = 0; off < FW_CONFIG_LEN; off += FW_PAGE) {
+        if (!fl->read_page((int)((FW_CONFIG_ADDR + off) / FW_PAGE), buf + off)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool page_blank(const uint8_t *p)
+{
+    for (uint32_t i = 0; i < FW_PAGE; i++) {
+        if (p[i] != 0xFF) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool fw_write_config(Flash *fl, const uint8_t *img, FwWriteResult *res)
+{
+    memset(res, 0, sizeof(*res));
+    res->why = "";
+    const char *type, *cwhy;
+    if (!fw_flash_check(fl, &type, &cwhy)) {
+        res->why = cwhy;
+        return false;
+    }
+    static uint8_t ff[FW_PAGE];
+    memset(ff, 0xFF, sizeof(ff));
+    Wr w = { fl, res, 0, 0 };
+    for (uint32_t s = 0; s < FW_CONFIG_LEN; s += FW_SECTOR) {
+        const uint32_t a = FW_CONFIG_ADDR + s;
+        bool same = true, blank = true;                          // the sector as it is: holds the wanted bytes already / is erased
+        for (uint32_t off = 0; off < FW_SECTOR; off += FW_PAGE) {
+            if (!fl->read_page((int)((a + off) / FW_PAGE), rd_buf)) {
+                res->sector = a + off; res->why = "the flash could not be read";
+                return false;
+            }
+            same = same && !memcmp(rd_buf, img ? img + s + off : ff, FW_PAGE);
+            blank = blank && page_blank(rd_buf);
+        }
+        if (same) {
+            continue;
+        }
+        if (!blank && !erase_sector_at(w, a, FWP_APP)) {
+            if (!res->started) {                                 // the lock refused the first erase (erase_sector_at): a start, not an update, is what is done again
+                res->why = "the flash is locked by Protect Flash: switch the power off and on, then start the core again";
+            }
+            return false;
+        }
+        for (uint32_t off = 0; img && off < FW_SECTOR; off += FW_PAGE) {
+            if (!page_blank(img + s + off) && !program_page(w, a, img + s, FW_SECTOR, off / FW_PAGE, FWP_APP)) {
+                return false;
+            }
+        }
+    }
+    res->ok = true;
+    return true;
+}

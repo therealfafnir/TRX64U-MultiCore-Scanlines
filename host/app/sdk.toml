@@ -2,18 +2,24 @@
 # coreapp/src since the moves of section 5). `webui` is the library of the web UI (D12: part of the host app, no sub-app).
 [app]
 name = "host"
-# D11.6: the host's own app: no descriptor and no record, and its own ultimate_main (hostapp.cc, hostui.cc) in place of the base's start (D11.1)
+# D11.6: the host's own app: no descriptor, and its own ultimate_main (hostapp.cc, hostui.cc) in place of the base's start (D11.1)
 kind = "host"
 start = "own"
 toml_a = "../../coreapp/gateware/host.toml"
 sources = ["hostapp.cc"]
+# D17 (S1, docs/todo/T239.6/PLAN.md section 7): the host's menu record, compiled by tools/app_build.py against [sizes] and linked as app_record[] (rec/apprec.c)
+record = ["menu/frame.toml", "menu/route.toml", "menu/f1.toml", "menu/f3.toml", "menu/f5.toml", "menu/f7.toml", "menu/f8.toml", "menu/keys.toml", "menu/legends.toml", "menu/api.toml"]
 # D11.7: the recovery program's slot image, which guard_board.cc writes to the flash (T265), is a binary object of the app
 blobs = ["recovery_slot.app"]
 
+# D17 (S1): the host's key rows (the KEYMAP of host_core.cc as record rows, PLAN section 7) are more than descrec.h's 64
+[sizes]
+rec_keys = 256
+
 [[library]]
 name = "bootmenu"
-sources = ["blingled.cc", "cfwicon.cc", "coreboot.cc", "directboot.cc", "discover.cc", "host_core.cc", "host_core_cfgov.cc", "host_core_flow.cc", "host_core_model.cc", "host_core_nav.cc", "host_core_rows.cc", "host_core_txp.cc", "host_core_txp_io.cc", "host_core_txp_page.cc", "host_core_ui.cc", "host_core_wiz.cc", "hostui.cc", "menukeys.cc", "menurows.cc", "menusnap.cc", "ovtext.cc", "srcverify.cc", "startcheck.cc", "startfile.cc", "txp.cc", "wizard.cc"]
-headers = ["blingled.h", "cfw_icons.h", "cfwicon.h", "coreboot.h", "directboot.h", "discover.h", "drawgate.h", "host_core.h", "host_core_cfgov.h", "host_core_flow.h", "host_core_model.h", "host_core_nav.h", "host_core_rows.h", "host_core_txp.h", "host_core_ui.h", "host_core_wiz.h", "hostsetup.h", "hostui.h", "menukeys.h", "menurows.h", "menusnap.h", "ovtext.h", "srcverify.h", "startcheck.h", "startfile.h", "txp.h", "wizard.h", "wizflow_default.inc"]
+sources = ["blingled.cc", "bootstart.cc", "cfwicon.cc", "coreboot.cc", "directboot.cc", "discover.cc", "host_core.cc", "host_core_cfgov.cc", "host_core_flow.cc", "host_core_model.cc", "host_core_nav.cc", "host_core_rows.cc", "host_core_txp.cc", "host_core_txp_io.cc", "host_core_txp_page.cc", "host_core_ui.cc", "host_core_wiz.cc", "hostlist_browse.cc", "hostlist_menu.cc", "hostlist_net.cc", "hostlist_set.cc", "hostmodal.cc", "hostmodal_pick.cc", "hostmodal_wiz.cc", "hostops.cc", "hostrec.cc", "hoststates.cc", "hostui.cc", "menukeys.cc", "menurows.cc", "menusnap.cc", "srcverify.cc", "startcheck.cc", "startfile.cc", "txp.cc", "wizard.cc"]
+headers = ["blingled.h", "bootstart.h", "cfw_icons.h", "cfwicon.h", "coreboot.h", "directboot.h", "discover.h", "drawgate.h", "host_core.h", "host_core_cfgov.h", "host_core_flow.h", "host_core_model.h", "host_core_nav.h", "host_core_rows.h", "host_core_txp.h", "host_core_ui.h", "host_core_wiz.h", "hostsetup.h", "hostui.h", "menukeys.h", "menurows.h", "menusnap.h", "srcverify.h", "startcheck.h", "startfile.h", "txp.h", "wizard.h", "wizflow_default.inc"]
 
 [[library]]
 name = "esp32"
@@ -29,8 +35,8 @@ bind = "fastseek_bind"
 
 [[library]]
 name = "flash"
-sources = ["bitpatch.cc", "cfw.cc", "coremaint.cc", "faststart.cc", "flashfw.cc", "flashlock.cc", "flashlock_board.cc", "ftpstate_board.cc", "fwconfirm.cc", "fwconvert.cc", "fwknown.cc", "fwrestore.cc", "guard.cc", "guard_board.cc", "host_core_flow_convert.cc", "host_core_flow_guard.cc", "host_core_flow_patch.cc", "host_core_flow_restore.cc", "hostsetup_board.cc", "hostvideo_board.cc", "hostwifi_cfg.cc", "legacy.cc", "legacy_tramp.cc", "legacyhave.cc", "txu.cc"]
-headers = ["bitpatch.h", "cfw.h", "coremaint.h", "faststart.h", "faststart_rec.h", "flashfw.h", "flashlock.h", "fwconfirm.h", "fwconvert.h", "fwknown.h", "fwrestore.h", "guard.h", "guardimg.h", "guardnote.h", "host_core_flow_convert.h", "host_core_flow_guard.h", "host_core_flow_restore.h", "known_fw.h", "legacy.h", "legacyhave.h", "ourfw.h", "romreq_table.inc", "txu.h"]
+sources = ["bitpatch.cc", "cfgseesaw.cc", "cfgseesaw_board.cc", "cfw.cc", "coremaint.cc", "faststart.cc", "flashfw.cc", "flashlock.cc", "flashlock_board.cc", "ftpstate_board.cc", "fwconfirm.cc", "fwconvert.cc", "fwknown.cc", "fwrestore.cc", "guard.cc", "guard_board.cc", "host_core_flow_convert.cc", "host_core_flow_guard.cc", "host_core_flow_patch.cc", "host_core_flow_restore.cc", "hostsetup_board.cc", "hostvideo_board.cc", "hostwifi_cfg.cc", "legacy.cc", "legacy_tramp.cc", "legacyhave.cc", "txu.cc"]
+headers = ["bitpatch.h", "cfgseesaw.h", "cfw.h", "coremaint.h", "faststart.h", "faststart_rec.h", "flashfw.h", "flashlock.h", "fwconfirm.h", "fwconvert.h", "fwknown.h", "fwrestore.h", "guard.h", "guardimg.h", "guardnote.h", "host_core_flow_convert.h", "host_core_flow_guard.h", "host_core_flow_restore.h", "known_fw.h", "legacy.h", "legacyhave.h", "ourfw.h", "romreq_table.inc", "txu.h"]
 
 [[library]]
 name = "hostcore"

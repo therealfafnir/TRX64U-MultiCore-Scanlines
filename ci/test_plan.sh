@@ -310,6 +310,11 @@ control 'p["scope"] = "full"' 'p["scope"] == "branch"' || fail "D2 7/8 control: 
 # D4: the application tests of this change are named only when they changed (the core app change here is an app, not a test)
 chk 'not p["tests"]' || fail "D4: a branch that touches no test names the tests"
 control 'p["tests"] = True' 'not p["tests"]' || fail "D4 control: tests edited to true passed"
+# T300: the compiler wrapper of the suites, the test cache's transfer and the apptests job's own workflow name the tests (the job starts for them on a branch)
+for f in tests/ccwrap.sh tests/ccwrap_selftest.sh ci/apptests_cache.py .github/workflows/apptests.yml; do
+  chg "$f" >/dev/null; PLAN_BRANCH=feature/x mkplan "$(G rev-parse HEAD~1)"
+  chk 'p["tests"]' || fail "T300: a change of $f on a feature branch does not name the tests"
+done
 echo "D2 addendum ok (feature branch: touched cores + host/ref/null only; main unchanged; 5 controls fail as required)"
 
 # D2.6 the full benches only for a fundamental file (ci/fundamental.txt), always on main

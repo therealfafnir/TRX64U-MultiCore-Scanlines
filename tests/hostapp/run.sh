@@ -55,6 +55,8 @@ def pk(**kw):
     a.update(kw)
     return C.pack_large(**a)
 open(t + "/large.cor", "wb").write(pk())
+open(t + "/large_backup.cor", "wb").write(pk(origin="backup", flash_id="Winbond W25Q128"))   # T304 D3: a stock firmware as a large .cor (the config overlay's defaults row)
+open(t + "/large_foreign.cor", "wb").write(pk(origin="foreign"))
 open(t + "/large_gbl4.cor", "wb").write(pk(bit=TC.full_bit(axss=None)))
 C.IDCODE_XC7A50T = 0x03631093                                 # the packer refuses a 100T; this file is made around it
 open(t + "/large100t.cor", "wb").write(pk(bit=TC.full_bit(idcode=0x03631093)))
@@ -147,7 +149,7 @@ t_test_bootcfg() {
 cc_block test_bootcfg t_test_bootcfg
 # T135: the direct-start decision table, the return marker, direct= in boot.cfg, the text layer's layout (no hardware: -DOVTEXT_BENCH)
 t_test_directboot() {
-  c++ -std=gnu++11 -Wall -DOVTEXT_BENCH -I"$H" -I"$HB" -o "$T/test_directboot" "$ROOT/tests/hostapp/test_directboot.cc" "$H/directboot.cc" "$HB/handover.cc" "$HB/bootcfg.cc" "$H/ovtext.cc" 2>&1
+  c++ -std=gnu++11 -Wall -DOVTEXT_BENCH -I"$H" -I"$HB" -I"$ROOT/app/video" -o "$T/test_directboot" "$ROOT/tests/hostapp/test_directboot.cc" "$H/directboot.cc" "$HB/handover.cc" "$HB/bootcfg.cc" "$ROOT/app/video/ovtext.cc" 2>&1
   "$T/test_directboot"
   return 0   # a closing "cmd && {...}" that did not fire is no failure of the unit
 }
@@ -270,7 +272,7 @@ cc_block test_listpage t_test_listpage
 t_test_cfgov() {
   c++ -std=gnu++11 -Wall -Wextra -I"$H" -I"$HB" -I"$LE" -I"$KBD" -I"$ROOT/app/video" -I"$ROOT/host-app/software/io/c64" -o "$T/test_cfgov" "$ROOT/tests/hostapp/test_cfgov.cc" "$ROOT/tests/hostapp/hostcore_stubs.cc" \
     "$H/host_core.cc" "$H/host_core_txp.cc" "$H/txp.cc" "$H/host_core_cfgov.cc" "$HB/configlist.cc" "$H/startcheck.cc" "$HB/cor.cc" "$H/cfw.cc" "$HB/handover.cc" "$HB/bootcfg.cc" "$T/sha256.o" 2>&1
-  "$T/test_cfgov"
+  "$T/test_cfgov" "$T"
   return 0
 }
 cc_block test_cfgov t_test_cfgov
@@ -602,11 +604,17 @@ cc_block test_coremaint t_test_coremaint
 # flow is host/app/wizardFlow.toml
 t_test_wizard() {
   python3 "$ROOT/tools/gen_wizflow.py" --check || return 1
-  c++ -std=gnu++11 -Wall -I"$H" -I"$HB" -I"$ROOT/coreapp/src" -I"$ROOT/uicore" -o "$T/test_wizard" "$ROOT/tests/hostapp/test_wizard.cc" "$H/wizard.cc" "$H/coremaint.cc" \
-    "$HB/corefolder.cc" "$HB/cfgfile.cc" "${CMX[@]}" 2>&1
+  c++ -std=gnu++11 -Wall -I"$H" -I"$HB" -I"$ROOT/coreapp/src" -I"$ROOT/uicore" -I"$ROOT/app/video" -o "$T/test_wizard" "$ROOT/tests/hostapp/test_wizard.cc" "$H/wizard.cc" "$H/coremaint.cc" \
+    "$HB/corefolder.cc" "$HB/cfgfile.cc" "$HB/tour.cc" "$H/hostdecl.cc" "${CMX[@]}" 2>&1
   "$T/test_wizard" "$T/cmrec/c128.bin" "$T/cmrec/pet.bin"
 }
 cc_block test_wizard t_test_wizard
+# T299 S4: the player's pure parts (coreapp/src/tour.cc), shared with the core app: the same test as tests/coreapp/run.sh runs
+t_test_tour() {
+  c++ -std=gnu++11 -Wall -I"$HB" -o "$T/test_tour" "$ROOT/tests/coreapp/test_tour.cc" "$HB/tour.cc" 2>&1
+  "$T/test_tour"
+}
+cc_block test_tour t_test_tour
 _cm_control() {   # name, sed expression
   local name="$1" expr="$2"
   mkdir -p "$T/cm_$name"
@@ -647,6 +655,10 @@ cc_block guard t_guard
 # T290: the fast-start record (encode, parse, the boot ROM's range rules), the header patch of a stock bitstream (dual SPI, faster clock, CRC made right) and the record's place in the flash over power cuts (run_faststart.sh)
 t_faststart() { bash "$ROOT/tests/hostapp/run_faststart.sh" "$T"; }
 cc_block faststart t_faststart
+
+# T304: the settings seesaw of the stock firmwares: the config sectors saved as the last one's file, the new one's file written in, over power cuts (run_cfgseesaw.sh)
+t_cfgseesaw() { bash "$ROOT/tests/hostapp/run_cfgseesaw.sh" "$T"; }
+cc_block cfgseesaw t_cfgseesaw
 
 # T192.2-S3/S4: the MultiCore update as a job: the record of every case (pages, notes, flash counts) of the blocking call and of the stepped job equals the golden
 # capture of the flow before it was cut into steps; a job that asks writes nothing until it is answered (run_hostjobs.sh)

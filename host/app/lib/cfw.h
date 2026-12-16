@@ -76,11 +76,12 @@ struct CfwInfo {
     char self_ver[24];      // T254: its version ("1.2.1"), same source; `name` stays the .bit header's (the icon kind reads it)
 };
 
-// T290: a firmware this project did not build as a core, so it needs the keyboard board's announce itself: every .cfw, and a large .cor whose
-// manifest says origin foreign or backup (a converted or backed-up stock firmware). Our own large cores set the board bit in their gateware.
+// T290: a firmware this project did not build as a core, so it needs the keyboard board's announce itself: every .cfw and every .ue2 (!from_cor), and a
+// large .cor whose manifest says origin foreign or backup (a converted or backed-up stock firmware). Our own large cores set the board bit in their gateware.
+// T304 D4: the same starts write the config store of the flash: the settings seesaw takes every start this names.
 bool cfw_vendor(const CfwInfo &ci);
 
-// True for a file name ending in .cfw (any case).
+// True for a file name ending in .cfw or .ue2 (any case).
 bool cfw_is_name(const char *name);
 
 // T254: the name and version a foreign firmware gives itself, by the rule of the backup (update_trx.cc, fw_version): the line

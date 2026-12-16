@@ -9,7 +9,8 @@ must never be public; any failure after the draft exists deletes the draft.
          PUBLISH_API      default https://api.github.com (tests)
          CI_BRANCH, CI_REF_TYPE (else GITHUB_REF_NAME, GITHUB_REF_TYPE): the ref of the run
 
-ci/publish_sdk.py (T261) publishes the SDK package through publish() and guard() of this file, on its own branches (SDK_BRANCHES), with its own body text.
+ci/publish_sdk.py (T261, T303) publishes the SDK package through publish() and guard() of this file, on its own branch (SDK_BRANCHES), with its own body text, as a
+release (prerelease=False; never latest).
 
 DIR must hold SHA256SUMS naming every other file with its SHA-256 and nothing else (ci/prerelease.sh makes it). On main, t239.1 and a v* tag a missing token is an error; on
 any other ref nothing is published and the script ends green. Inside GitHub Actions it publishes only for a push of MC_SRC_REPO itself, to one of those refs, for the commit
@@ -130,7 +131,7 @@ def check_dir(d):
 
 
 PRERELEASE_BRANCHES = ("main", "t239.1")
-SDK_BRANCHES = ("integration", "main", "t239.3")        # T261 D4: ci/publish_sdk.py, no tag may publish an SDK
+SDK_BRANCHES = ("main",)        # T303 D3: ci/publish_sdk.py publishes from main only, no tag may publish an SDK
 
 
 def guard(args, env, branches=PRERELEASE_BRANCHES, tags=True):
@@ -157,7 +158,7 @@ def guard(args, env, branches=PRERELEASE_BRANCHES, tags=True):
     return True
 
 
-def publish(api, repo, tag, sha, d, log=print, body=None):
+def publish(api, repo, tag, sha, d, log=print, body=None, prerelease=True):
     files, sums = check_dir(d)
     cur = api.call("GET", "repos/%s/releases/tags/%s" % (repo, tag))
     if cur and not cur.get("draft"):
@@ -178,7 +179,7 @@ def publish(api, repo, tag, sha, d, log=print, body=None):
         body = ("Release bundle of commit `%s` of the source repository, made by its pipeline (T239.1 D42): the .cor files, the update files, INSTALL.md, "
                 "ROMS.txt and the zip of all of them.\n\nSHA256SUMS lists every file; GitHub shows the same digests." % sha)
     rel = api.call("POST", "repos/%s/releases" % repo, {"tag_name": tag, "target_commitish": branch, "name": tag, "body": body,
-                                                         "draft": True, "prerelease": True, "make_latest": "false"})
+                                                         "draft": True, "prerelease": prerelease, "make_latest": "false"})
     try:
         upload = re.sub(r"\{.*$", "", rel["upload_url"])
         if not (upload.startswith(UPLOADS) or upload.startswith(api.base + "/")):
@@ -193,7 +194,7 @@ def publish(api, repo, tag, sha, d, log=print, body=None):
         if have != sums:
             raise PublishError("the draft holds %s, expected %s (digests compared against SHA256SUMS)" % (
                 {n: h[:8] for n, h in sorted(have.items())}, {n: h[:8] for n, h in sorted(sums.items())}))
-        out = api.call("PATCH", "repos/%s/releases/%d" % (repo, rel["id"]), {"draft": False, "prerelease": True, "make_latest": "false"})
+        out = api.call("PATCH", "repos/%s/releases/%d" % (repo, rel["id"]), {"draft": False, "prerelease": prerelease, "make_latest": "false"})
         if out.get("draft"):
             raise PublishError("%s is still a draft after publishing" % tag)
     except BaseException:

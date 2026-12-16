@@ -56,7 +56,7 @@ CXX="${CXX:-c++}"
 FLAGS="-std=gnu++11 -Wall -Wno-unused-function -fno-exceptions -pthread"
 PASS=0
 # the shared base every core application links, and the one descriptor each blueprint core adds to it
-BASEL="configlist.cc board_stubs.cc appindex_stub.cc t64.cc boot.cc partial.cc cor.cc sha256_cc.cc contrib.cc bindcheck.cc settings_ops.cc memops.cc romfind.cc corefolder.cc settings.cc cfgfile.cc video.cc videomode.cc edid.cc picture.cc picmodes.cc volume.cc tone.cc baseset.cc hookhost.cc hotkeys.cc home.cc ops.cc ops_glue.cc exec.cc video_stub.cc regset.cc engines.cc ledload.cc winslot.cc sectors.cc mediamounts.cc amiga_ffs.cc folderhd.cc folderhd_fold.cc folderhd_exports.cc romset.cc mousesink.cc mouse_exports.cc rawkeys.cc pad.cc hidpad.cc pad_ops.cc padwiz.cc pad_exports.cc padkeys.cc padkeys_exports.cc libtab_native.cc fbwin.cc kickstart.cc newfile.cc textcopy.cc newdisk.cc writeback.cc writeback_crt.cc menubuild.cc menutree.cc"
+BASEL="configlist.cc board_stubs.cc appindex_stub.cc t64.cc boot.cc partial.cc cor.cc sha256_cc.cc contrib.cc bindcheck.cc settings_ops.cc memops.cc romfind.cc corefolder.cc settings.cc cfgfile.cc video.cc videomode.cc edid.cc picture.cc picmodes.cc volume.cc tone.cc baseset.cc hookhost.cc hotkeys.cc home.cc ops.cc ops_glue.cc exec.cc video_stub.cc regset.cc engines.cc ledload.cc winslot.cc sectors.cc mediamounts.cc amiga_ffs.cc folderhd.cc folderhd_fold.cc folderhd_exports.cc romset.cc mousesink.cc mouse_exports.cc rawkeys.cc pad.cc hidpad.cc pad_ops.cc padwiz.cc pad_exports.cc padkeys.cc padkeys_exports.cc libtab_native.cc fbwin.cc kickstart.cc newfile.cc textcopy.cc newdisk.cc writeback.cc writeback_crt.cc menubuild.cc menutree.cc coretour.cc tour.cc instfiles.cc instcore.cc power.cc"
 # the cbm1541 library (T104.1 D15): the drive logic (app/lib/cbm1541) and its contributor; every descriptor with a drive links them
 DRV="cbm1541.cc d1541_drive.cc d1541_gcr.cc d1541_wd.cc d1541_fs.cc"
 C64="c64_go.cc c64_cart.cc cbm_prg.cc board.cc $DRV"
@@ -246,6 +246,19 @@ CL="$T/corelib_fx"
 python3 -I "$TST/gen_corelib.py" "$CL" "$ROOT"
 RARGS="$CL" CC_EXTRA="$CL/desc.rec $CL/desc_nohooks.rec $CL/desc_upper.rec $CL/desc_empty.rec $CL/desc_long.rec" \
   run corelib test_corelib.cc overlay.cc libload.cc libmenu.cc descrec.cc libsvc.cc hooklib.cc $BASEL
+# T312 (section 5 of test_corelib): the controls of the persistence of a stepped load (T174 D5.4: the stepping itself is control flow and has none; final review B4:
+# a control stays only where the check it breaks is a stored .cfg or key state): a restore cancelled at the start drops the library's mark of the slot, so the stored key
+# stays (self-review S3); a config load cancelled in the menu stores nothing in the file the run is bound to (D7: its slot's key and the library's marks), nothing while it
+# waits either (mounts_ready down from its first call), the run stores again after it (mounts_ready back); and no config is saved while a load waits (second review 4)
+CL_SRC="test_corelib.cc overlay.cc libload.cc libmenu.cc descrec.cc libsvc.cc hooklib.cc $BASEL"
+CL_EXTRA="$CL/desc.rec $CL/desc_nohooks.rec $CL/desc_upper.rec $CL/desc_empty.rec $CL/desc_long.rec"
+CARGS="$CL" CC_EXTRA="$CL_EXTRA" control mme_step_config_cancel mediamounts.cc 's/^    if (s_cl.cancel) {$/    if (false) {/' $CL_SRC
+CARGS="$CL" CC_EXTRA="$CL_EXTRA" control mme_cfg_cancel_stores mediamounts.cc 's/^    for (int e = 0; e < 32; e++) {$/    store_all(c); for (int e = 0; e < 32; e++) {/' $CL_SRC
+CARGS="$CL" CC_EXTRA="$CL_EXTRA" control mme_cfg_cancel_marks mediamounts.cc 's/^            c->mounts_dirty\[e\] = 0;  /            (void)e;  /' $CL_SRC
+CARGS="$CL" CC_EXTRA="$CL_EXTRA" control mme_step_cancel_marks mediamounts.cc 's/^            c->mounts_dirty\[eng_slot\] = 0;$/            (void)eng_slot;/' $CL_SRC     # self-review S3
+CARGS="$CL" CC_EXTRA="$CL_EXTRA" control mme_cfg_begin_ready mediamounts.cc 's/^    c->mounts_ready = false;  *\/\/ nothing is stored while the slots change/    \/\/ nothing is stored while the slots change/' $CL_SRC
+CARGS="$CL" CC_EXTRA="$CL_EXTRA" control mme_cfg_cancel_ready mediamounts.cc 's/^    c->mounts_ready = s_cl.was_ready;  *\/\/ the run stores its mounts again/    \/\/ the run stores its mounts again/' $CL_SRC
+CARGS="$CL" CC_EXTRA="$CL_EXTRA" control mme_cfg_save_waits mediamounts.cc 's/^    if (loading) {/    if (false) {/' $CL_SRC     # second review 4: config.save while a load waits stores nothing
 # T164 WP11: the host's master volume for every core (the generic item, the register write, the toast on every page)
 # T104.1 Q10: the capability list the loader asks
 # a tab that silently drops the last of its entries: the golden would differ, and so must the count check
@@ -365,6 +378,8 @@ MME="test_media_mounts_engines.cc $MMEL start.cc handover.cc"
 run media_mounts_engines $MME
 # T298: a hooks core that needs a program follows its program slot (S1-S8)
 run needs_program_hooks test_needs_program_hooks.cc $MMEL start.cc handover.cc
+# T312 final review A1: the program slot synced after a call that answers `more` releases the held core and stores the slot half in (Persist medium mounts)
+control mme_after_op_more ops.cc 's/^    if (c && c->after_op && !o.more) {$/    if (c \&\& c->after_op) {/' test_needs_program_hooks.cc $MMEL start.cc handover.cc
 control mme_c64_cart c64_cart.cc 's/^    mount_notify_name(c, "Cartridge"); *\/\/ T180 D2$/    (void)0;/' $MME
 control mme_c64_giveup c64_cart.cc 's/^    mount_notify_name(c, "Cartridge"); *\/\/ T180 D2: told by the name of the slot.*$/    (void)0;/' $MME
 control mme_engine_spec mediamounts.cc 's/    return ms->spec(c, idx - nwin(c) - nsec(c));/    return 0;/' $MME
@@ -479,6 +494,8 @@ run findctl test_findctl.cc overlay.cc descrec.cc $PICSRC
 BUNSRC="overlay.cc descrec.cc libmenu.cc bundle.cc mediumwait.cc libload.cc libscan.cc instfiles.cc instcore.cc handover.cc $PICSRC"   # handover.cc: bundle.cc reads the hand-over (T239.3 D17)
 CARGS="$BUN" RARGS="$BUN"
 run bundle test_bundle.cc $BUNSRC
+# T299 S4, S29: a core's own tour (coretour.h) beside its .cor and in it (tour.cor), at the first start and from F8, over a real MenuCtl
+RARGS="$BUN" run coretour test_coretour.cc coretour.cc tour.cc instfiles.cc instcore.cc overlay.cc descrec.cc $PICSRC
 # persistence, the record-8 installer (instfiles.cc): never over a file that is there (the person may have edited it), but over an unedited earlier version
 control instfiles_overwrite instfiles.cc 's/if (fs->stat(path, \&sz, \&dir) \&\& (dir || /if (false \&\& (dir || /' test_bundle.cc $BUNSRC
 control instfiles_superseded instfiles.cc 's/(dir || !is_earlier_version(fs, path, sz, olds, nold))/(true)/' test_bundle.cc $BUNSRC
@@ -490,7 +507,7 @@ run firststart test_firststart.cc ${BUNSRC/appindex_stub.cc/appindex.cc}   # TRX
 # T239.3 D17 part 2: the tables of the sections 7 .. 17 (the Amiga 1200's, from golden/desc_sections.toml, and what no descriptor has together, golden/desc_sections_extra.toml)
 CARGS="$BUN/desc_sections.bin $BUN/desc_sections_extra.bin" RARGS="$CARGS"
 run descsec test_descsec.cc $C64 $BASEL overlay.cc descrec.cc
-# T239.3 base 3.3: the key table, the register windows (and the registers the base drives itself) and the job flag of a task, from golden/desc_keys.toml as the real tool compiles it
+# T239.3 base 3.3: the key table, the register windows (and the registers the base drives itself) and the job flag of a task (T312: and of a file action, refused with ask, repeat or on an inner action), from golden/desc_keys.toml as the real tool compiles it
 CARGS="$BUN/desc_keys.bin" RARGS="$CARGS"
 run deckeys test_deckeys.cc overlay.cc descrec.cc
 # T239.3 P1-1 (D30, D34): TOML A, the record of version 7, from golden/desc_toml_a.toml and the SDK's module maps as the real tool compiles them
@@ -507,6 +524,10 @@ SVC="uic_json.cc uic_sha.cc uic_svc.cc uic_net.cc svcjson.cc svc.cc httpreq.cc r
 RESTSRC="$SVC $PICSRC"
 unset CARGS RARGS
 run rest test_rest.cc $RESTSRC
+# T305: Power cycle and Power off of F8 System (S1), their hotkeys (S3), the question that runs nothing but on RETURN (S5), POST /v1/ops asks (the UI service's list)
+run power test_power.cc uiapp.cc libfiles.cc $SVC desc_check.cc overlay.cc descrec.cc menuctl.cc picklist.cc filemgr.cc menukeytab.cc menuflows.cc menuvlist.cc lineedit.cc menutree.cc $BASEL
+# T312: a file action with `job = true` runs as the menu's job (S1: Loading <file>, the percentage, the bar, <- cancels, closes when the load is in; S2 the slot's mount; S4 cancel; S5 without job)
+run loadjob test_loadjob.cc libfiles.cc desc_check.cc overlay.cc descrec.cc menuctl.cc picklist.cc filemgr.cc menukeytab.cc menuflows.cc menuvlist.cc lineedit.cc menutree.cc $BASEL
 # T268 B1: the body path of the request reader - raw, chunked and multipart bodies split at every byte, the caps, a failed write, no plan as before
 run httpbody test_httpbody.cc httpreq.cc
 # T268 B3: machine:input. input_api.h's own host tests (vendor/gideon/software/api/tests, built as the fork's Makefile builds them, with the RTOS stubs of
@@ -572,6 +593,8 @@ fi
 # T148: the core folder (S1-S4, S7): made at the first start, settings moved in, ROMs from the folder alone, copied verified from the old places
 CF="start.cc handover.cc $C64 $BASEL"
 run corefolder test_corefolder.cc $CF
+# T299 S4: the player's pure parts (coreapp/src/tour.cc), the same cases as the host's runner (tests/hostapp/run.sh test_tour)
+run tour test_tour.cc tour.cc
 # T148 D13: the start waits for the medium of the hand-over path before the core folder (and so before the .cor reopen and the libraries)
 MW="mediumwait.cc corefolder.cc sha256_cc.cc"
 run mediumwait test_mediumwait.cc $MW

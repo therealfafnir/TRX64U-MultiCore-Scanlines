@@ -35,7 +35,7 @@ To be written with Alex before the skills are built.
   its architecture and further development, for us; (3) "outside": building or improving a core, understanding DFX and the large core.
 - **D2 (Alex, 2026-12-02, translated: "1+2 here into the repo. 3 must go to FW into the repo but be linked in the wiki here"):** skills 1 and 2
   live in this repository; skill 3 lives in the TRX64-Ultimate repository and the wiki of this repository links to it.
-  Changed 2026-12-10 by T279.1 D12: skill 3 lives in `TRX64U-MC-CoreExample`, with a copy of skill 1.
+  Changed 2026-12-10 by T279.1 D12: skill 3 lives in the example core (`trx64-mc/core-example` since T239.4 D19), with a copy of skill 1.
 - **D3 (Alex, 2026-12-02, translated: "FW / Kawari is our blueprint at the moment"):** the blueprint for skill 3 is TRX64-Ultimate and its
   Kawari core (`TRX64-Ultimate-Kawari`, `trx64uk.cor`, a core built outside this repository for MultiCore).
 
@@ -48,7 +48,7 @@ To be written with Alex before the skills are built.
   outside core builders is a repository `trx64-core-blueprint`: a test-picture core as a large core with everything it needs, the SDK, a local
   build and a pipeline blueprint. Reason (Alex, pointing at zdooder's question in discussion #195, 2026-12-01, whether partial cores can be built
   against the release without the host checkpoint): "I think others will find it hard."
-  Alex named the repository `TRX64U-MC-CoreExample` on 2026-12-10 (first `TRX64-Core-Example`); its spec is [T279.1](T279.1-core-example-repo.md).
+  Alex named the repository `TRX64U-MC-CoreExample` on 2026-12-10 (moved to `trx64-mc/core-example` on 2026-12-14, T239.4 D19) (first `TRX64-Core-Example`); its spec is [T279.1](T279.1-core-example-repo.md).
 - **D6 (Alex, 2026-12-02, translated: "yes, we put the .dcp into the release please. Gideon is no problem, and Xilinx we publish anyway and have it
   in the provenance already; if they have a problem with the open-source project they will say so"):** the host's routed checkpoint
   (`static_routed.dcp` of the host's cache entry, the host with the core partition empty) is published with the release, from 0.3.0 once the RC

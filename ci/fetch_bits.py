@@ -21,6 +21,7 @@ D40: the collect job restores $CI_BIT_CACHE from GitHub's cache. An entry found 
 is fetched. Without a target, the entries that are not in the list are removed with their records, so the cache holds one set.
 """
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -29,6 +30,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -43,6 +45,10 @@ MAX_MEMBERS = 200
 
 class FetchError(Exception):
     pass
+
+
+class _Transient(Exception):
+    """a failure worth another try (Api._retry): a 5xx, a 429, a dropped connection"""
 
 
 def env_file(path):
@@ -114,46 +120,84 @@ class Api:
     def __init__(self, base, repo, token):
         self.base, self.repo, self.token = base.rstrip("/"), repo, token
 
-    def _open(self, url, headers, tries=3):
+    # A GitHub 5xx (504 on an asset download, 2026-12-14 run 49245668501) or a dropped connection is usually over within a minute or two: try
+    # TRIES times with waits of WAIT, 2 WAIT, 4 WAIT ... (at most 60 s each); FETCH_RETRY_WAIT sets WAIT (the unit test sets 0). 404 and the other 4xx are final.
+    TRIES = 6
+
+    @staticmethod
+    def _retry(what, fn):
+        wait = float(os.environ.get("FETCH_RETRY_WAIT", "5"))
         last = None
-        for _ in range(tries):
+        for i in range(Api.TRIES):
             try:
-                return urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=60)
-            except urllib.error.HTTPError as e:
-                if e.code == 404:
-                    raise
-                last = "HTTP %d" % e.code
-                if e.code < 500 and e.code != 429:
-                    raise FetchError("%s: %s" % (url.split("?")[0], last))
-            except (urllib.error.URLError, OSError) as e:
+                return fn()
+            except _Transient as e:
                 last = str(e)
-        raise FetchError("%s: %s" % (url.split("?")[0], last))
+            if i + 1 < Api.TRIES:
+                w = min(60.0, wait * (2 ** i))
+                print("fetch_bits: %s: %s; try %d of %d in %.0f s" % (what, last, i + 2, Api.TRIES, w), file=sys.stderr, flush=True)
+                time.sleep(w)
+        raise FetchError("%s: %s (%d tries)" % (what, last, Api.TRIES))
+
+    @staticmethod
+    def _urlopen(url, headers):
+        """one try: the response, or _Transient for a 5xx, a 429 or a network error; HTTPError for a 404; FetchError for another 4xx"""
+        try:
+            return urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=60)
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                raise
+            if e.code >= 500 or e.code == 429:
+                raise _Transient("HTTP %d" % e.code)
+            raise FetchError("%s: HTTP %d" % (url.split("?")[0], e.code))
+        except (urllib.error.URLError, OSError, http.client.HTTPException) as e:     # also a broken status line (BadStatusLine)
+            raise _Transient(str(e) or type(e).__name__)
+
+    def _open(self, url, headers):
+        """the response of url, after the retries of _retry (for callers that read it themselves)"""
+        return self._retry(url.split("?")[0], lambda: self._urlopen(url, headers))
 
     def release(self, tag):
         hdr = {"Accept": "application/vnd.github+json", "User-Agent": "trx64-fetch"}
         if self.token:
             hdr["Authorization"] = "Bearer " + self.token
+        url = "%s/repos/%s/releases/tags/%s" % (self.base, self.repo, urllib.parse.quote(tag))
+
+        def get():
+            with self._urlopen(url, hdr) as r:
+                try:
+                    return json.load(r)
+                except (OSError, http.client.HTTPException, ValueError) as e:     # the answer broke off: try again
+                    raise _Transient("release %s: %s" % (tag, e))
         try:
-            with self._open("%s/repos/%s/releases/tags/%s" % (self.base, self.repo, urllib.parse.quote(tag)), hdr) as r:
-                return json.load(r)
+            return self._retry(url, get)
         except urllib.error.HTTPError:
             raise FetchError("no release %s in %s: the builder has not published this entry" % (tag, self.repo))
 
     def download(self, url, dest, limit=MAX_FILE):
-        """The file at url (a public asset address: no credential is sent) into dest; returns its SHA-256."""
-        h = hashlib.sha256()
-        n = 0
-        with self._open(url, {"User-Agent": "trx64-fetch"}) as r, open(dest, "wb") as f:
-            while True:
-                b = r.read(1 << 20)
-                if not b:
-                    break
-                n += len(b)
-                if n > limit:
-                    raise FetchError("%s is larger than %d MiB" % (url.rsplit("/", 1)[-1], limit >> 20))
-                h.update(b)
-                f.write(b)
-        return h.hexdigest()
+        """The file at url (a public asset address: no credential is sent) into dest; returns its SHA-256. A download that breaks off is
+        started again from the first byte."""
+        def get():
+            h = hashlib.sha256()
+            n = 0
+            with self._urlopen(url, {"User-Agent": "trx64-fetch"}) as r, open(dest, "wb") as f:
+                while True:
+                    try:
+                        b = r.read(1 << 20)
+                    except (OSError, http.client.HTTPException) as e:
+                        raise _Transient("%s after %d bytes" % (e, n))
+                    if not b:
+                        break
+                    n += len(b)
+                    if n > limit:
+                        raise FetchError("%s is larger than %d MiB" % (url.rsplit("/", 1)[-1], limit >> 20))
+                    h.update(b)
+                    f.write(b)
+                want = r.headers.get("Content-Length")
+                if want and want.isdigit() and int(want) != n:     # the server closed cleanly before the end: read() gives b"" and no error
+                    raise _Transient("%d of %s bytes" % (n, want))
+            return h.hexdigest()
+        return self._retry(url.split("?")[0], get)
 
 
 def parse_sums(path):

@@ -252,6 +252,48 @@ cp $SDK/maps/*.map.toml $M/app/sdkpkg/maps/
    Result: `menusim: ddt_novic (DDT Look Ma, No VIC), mode 1080p 1920x1080, menu mycore/desc.toml`,
    `key F1 -> area 0 tab 0 "Home" row 0`, and `menu-f1.png`: the Home page with the title, `352 x 200, scale 3` and the task `Reset`.
 
+6.3 A tour of your core's menu (base 4.1, SDK 0.6.1, which also brings the menu simulator's `--tour` and `IDS`). A core can ship a tour: a small
+panel over the real menu that marks one element per step (`api.md` 9.9). The application plays it at the core's first start and from F8 > Support > Menu tour.
+It is the file `tours/menu.toml` of the core's folder on the card; pack it into record 8 with `cor_pack.py --files DIR`, where `DIR/tours/menu.toml` is the file.
+
+1. Find the ids of the rows you want to mark: the key `IDS` prints the UI service's id of every row of the page and the tabs of the area. **[Mac]**
+
+   ```sh
+   $SDK/bin/menusim --desc mycore/desc.toml --keys IDS
+   ```
+
+   Result (ddt_novic): `F1 tab 1 Home  tab:home` and `row 0 Reset  item:task:reset`. A step names the row as `anchor = "item:task:reset"`.
+
+2. Write `mycore/files/tours/menu.toml`: a `title`, then one `[[step]]` per step (`type` `mark` or `do`, `text`, `anchor`, `goto`, `wait`, `allow`).
+
+   ```toml
+   title = "Menu tour"
+
+   [[step]]
+   type = "mark"
+   goto = "F1"
+   anchor = "item:task:reset"
+   text = ["Reset starts the machine again."]
+
+   [[step]]
+   type = "do"
+   anchor = "nav:F8"
+   wait = ["area:8"]
+   text = ["Press F8 for the system page."]
+   ```
+
+3. Play it as the first start does, press keys, write a picture. **[Mac]**
+
+   ```sh
+   $SDK/bin/menusim --desc mycore/desc.toml --tour mycore/files/tours/menu.toml --first-start --keys RETURN --shot tour-2.png
+   ```
+
+   Result: `[core] tour: tours/menu.toml from the card, 2 steps`, and `tour-2.png`: the rail item F8 in a frame, the panel `Menu tour 2/2`
+   with the text, and the key bar `F8    RETURN skip    LEFT back    <- ends`. A line `[core] tours/menu.toml line N: ...; the step runs without it`
+   names an anchor or a key the application does not know; the step is then shown without it.
+
+4. Pack the file with the core: add `--files mycore/files` to the `cor_pack.py pack` command of 9.2.
+
 ## 7. Test natively
 
 7.1 A test of a library builds its sources with the host compiler against `$SDK/include`, registers the library against a fake

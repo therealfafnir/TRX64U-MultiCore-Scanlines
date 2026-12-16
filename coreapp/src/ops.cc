@@ -410,15 +410,21 @@ int OpRegistry::run(CoreCtx *c, const OpDef *d, const OpArgs &a, OpResult *r) co
     r->more = false;
     r->ndata = 0;
     OpOut o = { r->msg, (int)sizeof(r->msg), false, r->data, OP_DATA_MAX, 0 };
+    if (c && c->op_gate) {
+        const int g = c->op_gate(c, d->name, r->msg, (int)sizeof(r->msg));   // T312 (final review A5): boot_start sets mounts_op_gate: no slot changes while the menu's config job waits
+        if (g) {
+            return r->code = g;                      // refused: the handler does not run, nothing is synced
+        }
+    }
     bool scoped = scope_ && d->scope >= 0;           // the core's own handlers (scope -1) take no detour
     int scope_prev = scoped ? scope_->enter(d->scope) : 0;
     r->code = d->fn(c, a, o);
     if (scoped) {
         scope_->leave(scope_prev);
     }
-    if (c && c->after_op) {
-        c->after_op(c);                              // T298: boot_start sets program_sync: a mount or an eject of a hooks core's program slot, by whatever operation
-    }
+    if (c && c->after_op && !o.more) {
+        c->after_op(c);                              // T298: boot_start sets program_sync: a mount or an eject of a hooks core's program slot, by whatever operation. T312 (final
+    }                                                // review A1): not while the operation answers `more`: a load half in is no program; the last chunk (or the cancel's last call) syncs once
     if (r->code == OPE_OK) {
         for (int k = 0; k < d->nargs && k < a.n; k++) {
             if (d->args[k].type == AT_PATH && a.s(k)) {

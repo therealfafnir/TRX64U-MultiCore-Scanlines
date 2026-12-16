@@ -19,6 +19,7 @@
 #include "filemgr.h"
 #include "hotkeys.h"
 #include "find.h"
+#include "tour.h"                    // T299: the shared player (TourFlow, TOUR_LINE)
 
 class MenuHost {
 public:
@@ -131,6 +132,7 @@ public:
     void say_when_open(const char *s, bool bad);                   // say() now when the menu is open, else open() shows it after its moves
     bool take_prompt();                                            // T228 R21: an operation asked something (CoreCtx::want_prompt): the text prompt or the pick list is up; true: it is
     bool take_screen();                                            // T228 R1: the screen an operation asked for (CoreCtx::want_screen, menu.screen) is shown; true: moved
+    bool take_ask();                                               // T305 S3: the row a hotkey asked about (CoreCtx::want_ask) is selected and asks, as RETURN on it does; true: asked
     bool screen_way(const char *layout, char *out, int n) const;   // T228 R1: how the screen of that layout is opened (the keys help); false: none here
     void app_start();                                             // runs the open tab's `enter` operation (an application's screens)
     // The controller's own clock ran an action that closes the menu (a Run after a fetch, pend_tick; a job whose task has closes_menu, tick, T143 D10): the loop closes the menu as it does for a key's R_CLOSE; an application's session
@@ -145,7 +147,7 @@ public:
     bool tab_is_hidden(int area, int tab) const;                   // the tab's layout says `hidden`: it is on no strip and has no number
     bool tab_spec(const char *key, char *out, int n) const;        // the open tab's layout parameter `key` is a state value; its text, false when empty
     void say(const char *s, bool bad) { set_status(s, bad); }      // a line for the status row, from outside (an application that ended)
-    bool is_home() const;                                          // the open tab holds the information lines
+    bool is_home() const;                                          // Home's panel is the page: the open tab is Home and no pick screen covers it (T307)
     void session_line(char *out, int n) const;                     // what is running, for the Home panel
     void video_line(char *out, int n) const;                       // its picture, as the descriptor states it
     void info_line(int which, char *out, int n) const;             // menu_info_labels[which]'s value, for the chips
@@ -226,6 +228,23 @@ public:
     void find_open_now();
     void find_close();
     Result find_activate();
+    // T299 P3, D12: the core's own tour (coretour.h) over its live menu. A key stage of its own (KS_TOUR): RETURN next, LEFT back, <- (ESC) ends (D6); a key the step waits
+    // for or passes goes to the view (the intent runs for real, D5), any other key makes the panel say which key works. It opens only where the search could open
+    // (find_can_open: an idle page). tour_rev() moves when what the panel shows moves (the step, the hint); ui.cc draws tour_view() again when it, the page or the
+    // selection moved (R8).
+    bool tour_have() const { return tour_have_; }                  // the core ships a tour: F8 > Support has the row "Menu tour"
+    bool tour_due() const { return tour_due_; }                    // it plays by itself at the next open (run.cc opens the menu for it at the first start)
+    void tour_first_start(bool first);                             // run.cc: there was no settings file before this start: the tour plays by itself at the next open
+    bool tour_start();                                             // reads the tour and shows its first step; false: none, it does not parse (the status line says why), or not here
+    void tour_end();
+    bool tour_open() const { return tour_ != 0; }
+    struct TourView {
+        char title[TOUR_LINE + 1], pos[12], keys[160], hint[TOUR_LINE + 1];   // a step's title and hint are one line of TOUR_LINE characters
+        const char *text, *anchor;                                 // the step's lines; the element it marks ("" none: a centred panel)
+        bool hinting;                                              // a key that does nothing here was pressed: `hint` says which key works (S16)
+    };
+    bool tour_view(TourView *v) const;
+    uint32_t tour_rev() const { return tour_rev_; }
     enum { SF_FIELDS = 4 };                                         // fields of one source (contrib.h CONTRIB_SEARCH_FIELDS)
     bool search_form() const { return pick_form_; }                 // T262 P5: the search form of the Library is up (the media and the sources of libraries)
     int search_source_count() const;                               // T262 P5: how many sources of libraries the F3 search offers now
@@ -315,6 +334,7 @@ private:
     bool pend_tick(uint32_t now);
     void pend_begin();
     void pend_end(const FileAction &a, const char *file, int32_t ask);
+    void pend_arm(const FileAction &a, const char *file, int32_t ask, bool fetching);     // pend_end with the flag given (T312 final review A8: a file action's job)
     FileAction pend_act_ = {};                                     // a copy: the action may be one of filt_, which the next action sheet fills anew (review)
     char pend_label_[48] = "";                                     // pend_act_.label points here: its text, kept
     bool pend_on_ = false;
@@ -444,6 +464,9 @@ private:
     bool learn_poll();                                             // one look at the physical keys while learn_ is up; true: the screen changed
     const MenuFlow *flow_q_;                                     // the question of a module's flow is up (confirm_q_ holds it)
     const MenuNode *confirm_node_;
+    const char *confirm_wait_ = 0;                                 // T305 (third review): the fixed entry's `wait` line for the question that is up (run_fixed), null for any other question
+    MenuNode wait_node_ = {};                                      // ... a copy of its node after RETURN (run_fixed's node is reused by the next question): it runs at the
+    bool wait_on_ = false;                                         // next quiet pass (pump), after the loop drew the line; leave() drops it
     bool remote_q_ = false;                                        // T192.1: a remote request's confirmation is up (confirm_q_ holds it)
     int remote_ans_ = -1;
     void item_ident(const MenuEntry &e, Item *it) const;
@@ -522,6 +545,22 @@ private:
     bool pump_close_;
     const Task *job_task_;
     char job_name_[FS_PATH_MAX];
+    // T312 S1-S4: a load the menu runs as its job: a file action with `job` (JOB_ACTION; job_name_ is the file) or the config picked in "Load config" while the core's slots
+    // step (JOB_CONFIG; job_name_ is the config's name). Every other job (a task's, a node's, a file written) is JOB_TASK. start_job sets JOB_TASK; start_load the others.
+    enum { JOB_TASK = 0, JOB_ACTION, JOB_CONFIG };
+    int job_kind_ = JOB_TASK;
+    Task job_load_ = {};                                           // the Task such a load steps (job_task_ points here): its label, op, binds, closes_menu
+    FileAction job_act_ = {};                                      // JOB_ACTION: a copy of the action (it may be one of filt_), for pend_end when the job ends
+    char job_label_[48] = "";                                      // job_load_.label and job_act_.label point here; a longer label ends in "..." (start_load)
+    int32_t job_ask_ = 0;                                          // JOB_ACTION: the asked value the action runs with (a vlist entry)
+    int32_t job_token_ = 0;                                        // JOB_CONFIG: the job's token (config_job_token), passed with every call of config.load_job (third review 3)
+    Result start_load(int kind, const FileAction *a, const char *label, const char *op, const char *file, int32_t ask);
+    bool job_cancel_seen_ = false;                                 // JOB_ACTION, JOB_CONFIG: <- was asked in this job (tick saw CoreCtx::job_cancel up before a call; start_job clears it)
+    int job_cancel_calls_ = 0;                                     // JOB_ACTION: calls since <- that answered `more` (final review A2: STEP_STALL_MAX of them end the job)
+    bool job_fetch_ = false;                                       // JOB_ACTION: the first call found its file still being fetched (CoreFs::file_loading, final review A8)
+    bool load_end(const OpResult &r, bool cancelled);              // tick: such a load's job has ended
+    void job_pend_close(bool cancelled);                           // JOB_ACTION: the job's end closes run_action's pend_begin (pend_arm with job_fetch_; a cancelled action is not run again)
+    void note_last_dir(const char *file);                          // fm_.last_dir after a file action ran (run_action_inner, load_end)
     // the address prompt
     bool entry_;
     const FileAction *entry_act_;
@@ -533,6 +572,14 @@ private:
     // a wizard of a module (menuflows.h)
     const MenuWizard *wizard() const;                              // the one that is up, null when none
     void wizard_key(int intent);
+    // T299: the core's tour
+    TourFlow *tour_ = 0;                                           // from the heap while a tour is up
+    int tour_step_ = 0;
+    bool tour_hint_ = false, tour_have_ = false, tour_due_ = false;
+    uint32_t tour_rev_ = 0;
+    void tour_enter();                                             // the step's goto brings its place up
+    Result tour_key(const MenuIntent &in);
+    void tour_name(const MenuIntent &vin, char *specific, int n, const char **base) const;   // the names a step's wait / allow use for a view intent ("" none)
 };
 
 #endif

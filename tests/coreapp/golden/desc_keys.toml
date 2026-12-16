@@ -1,4 +1,5 @@
-# T239.3 base 3.3: the fixture of tests/coreapp/test_deckeys.cc - a key table (every field of a row), register windows (granted ones, next to the base's own registers) and a job task.
+# T239.3 base 3.3: the fixture of tests/coreapp/test_deckeys.cc - a key table (every field of a row), register windows (granted ones, next to the base's own registers) and a job task;
+# T312: a file action with job and one without; a disk image type with an inner action (review 7: an inner action is never a job).
 # Compiled by tools/descrec.py (tests/coreapp/gen_bundle.py), read back by descrec.cc: the two readers hold the same rules.
 key = [
   { layout = "terminal", key = "f10", do = "decline" },
@@ -59,3 +60,28 @@ job = true
 group = "top"
 label = "Plain"
 op = "ring.plain"
+
+[[filetype]]
+ext = ".gba"
+  [[filetype.action]]
+  label = "Play"
+  op = "gba.load"
+  bind = [ { arg = "path", file = true } ]
+  closes_menu = true
+  job = true
+  [[filetype.action]]
+  label = "Info"
+  op = "gba.info"
+  bind = [ { arg = "path", file = true } ]
+
+[[filetype]]
+ext = ".d64"
+inner_ext = ".prg"
+  [[filetype.action]]
+  label = "Mount"
+  op = "drive.mount"
+  bind = [ { arg = "path", file = true } ]
+  [[filetype.inner]]
+  label = "Run"
+  op = "drive.run"
+  bind = [ { arg = "path", file = true } ]

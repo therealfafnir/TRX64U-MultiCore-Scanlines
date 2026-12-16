@@ -634,7 +634,8 @@ int main(int argc, char **argv)
     CHECK(hc_cfgov_open("/Usb0/fw/fw121.ue2", "C64 Ultimate 1.2.1", entry_of("/Usb0/fw/fw121.ue2")));
     HcWifiPick pk;
     hc_cfgov_pick(&pk);
-    CHECK(pk.n == 3 && !strcmp(pk.item[0].a, "No config") && !strcmp(pk.item[1].a, "prkl 1.2.1s2p19") && !strcmp(pk.item[2].a, "prkl 1.2.1s2p12"));          // in the order of their file names
+    CHECK(pk.n == 4 && !strcmp(pk.item[0].a, "Start with its settings") && !strcmp(pk.item[1].a, "prkl 1.2.1s2p19") && !strcmp(pk.item[2].a, "prkl 1.2.1s2p12"));          // in the order of their file names
+    CHECK(!strcmp(pk.item[3].a, "Start with default settings") && !pk.item[3].patch);       // T304 D4: a firmware file is a stock firmware: its last row
     CHECK(pk.item[1].patch == 1 && !strcmp(pk.item[1].b, "Patch") && pk.item[2].patch == 1 && !strcmp(pk.sub, "2 patches") && !pk.item[1].c[0] && !pk.item[2].c[0]);
     CHECK(!hc_cfgov_on_safe() && hc_cfgov().fw);
     hc_cfgov_move(+1);
@@ -643,7 +644,10 @@ int main(int argc, char **argv)
     CHECK(!hc_cfgov_rename("x"));
     hc_cfgov_move(+1);
     hc_cfgov_move(+1);
-    CHECK(hc_cfgov().cur == 2);                                                               // the last row is the last patch: no safe row after it
+    CHECK(hc_cfgov().cur == 3 && hc_cfgov_on_defaults() && !hc_cfgov_on_safe() && !hc_cfgov_on_patch());   // no safe row after the last patch: T304's defaults row (D4)
+    hc_cfgov_move(+1);
+    CHECK(hc_cfgov().cur == 3);                                                               // ... is the last row
+    hc_cfgov_move(-1);
     hc_cfgov_move(-1);
     CHECK(strstr(hc_foot(HCF_CFG_PATCH), "auto") && !strstr(hc_foot(HCF_CFG_PATCH), "rename") && !strstr(hc_foot(HCF_CFG_PATCH), "delete"));
 
@@ -727,7 +731,7 @@ int main(int argc, char **argv)
         for (auto &c : stub_calls) { staged |= c.find("legacy_stage") == 0; jumped |= c == "legacy_jump"; }
         CHECK(staged && jumped);
     }
-    CHECK(start("/Usb0/fw/fw121.ue2", true, "") == "JUMP" && stub_patch_seen.empty());           // "No config" in RIGHT's list: plain
+    CHECK(start("/Usb0/fw/fw121.ue2", true, "") == "JUMP" && stub_patch_seen.empty());           // the first row of RIGHT's list ("Start with its settings"): plain
     g_startfile_calls = 0;
     CHECK(start("/Usb0/fw/large121.cor", true, "@good.txp") == "JUMP" && stub_patch_seen == "/SD/patches/good.txp" && g_startfile_calls == 0);   // a large core: the patch is no config, no start file
     CHECK(start("/Usb0/fw/large121.cor", true, "") == "JUMP" && g_startfile_calls == 1);
@@ -748,7 +752,8 @@ int main(int argc, char **argv)
     CHECK(hc_est(0) == ES_CHANGED && hc_ebitsha(0)[0] == 0);
     CHECK(hc_cfgov_open("/Usb0/fw/fw121.ue2", "C64 Ultimate 1.2.1", 0));
     hc_cfgov_pick(&pk);
-    CHECK(pk.n == 2 && pk.item[1].patch == 2 && !strcmp(pk.item[1].a, "prkl 1.2.1s2p19") && !strcmp(pk.item[1].b, "changed: press R"));       // only the default is kept, greyed
+    CHECK(pk.n == 3 && pk.item[1].patch == 2 && !strcmp(pk.item[1].a, "prkl 1.2.1s2p19") && !strcmp(pk.item[1].b, "changed: press R"));       // only the default is kept, greyed
+    CHECK(!strcmp(pk.item[2].a, "Start with default settings"));                                // T304 D4
     hc_cfgov_close();
     hc_entry_start_config(0, cfgn, sizeof(cfgn));
     CHECK(cfgn[0] == 0);                                                                       // the power-on start goes plain
@@ -830,7 +835,7 @@ int main(int argc, char **argv)
     CHECK(hc_est(0) == ES_OK && bits[2] == hc_ebitsha(0) && hc_entry_patch_count(0) == 2);   // the patch of the other firmware, and the old default, greyed
     CHECK(hc_cfgov_open("/Usb0/fw/fw121.ue2", "C64 Ultimate 1.2.1", 0));
     hc_cfgov_pick(&pk);
-    CHECK(pk.n == 3 && !strcmp(pk.item[1].a, "prkl 1.3.0s1p01") && pk.item[1].patch == 1 && !strcmp(pk.item[2].a, "prkl 1.2.1s2p19") && pk.item[2].patch == 2);
+    CHECK(pk.n == 4 && !strcmp(pk.item[1].a, "prkl 1.3.0s1p01") && pk.item[1].patch == 1 && !strcmp(pk.item[2].a, "prkl 1.2.1s2p19") && pk.item[2].patch == 2);
     CHECK(!strcmp(pk.item[2].b, "needs C64 Ultimate 1.2.1") && !pk.item[2].c[0]);
     hc_cfgov_move(+1);
     CHECK(hc_cfgov_on_patch() && !hc_cfgov_patch_grey());
@@ -874,7 +879,7 @@ int main(int argc, char **argv)
     CHECK(!hc_cfg().e[0].defcfg[0] && g_cfgtext.find("@good") == std::string::npos);
     hc_cfgov_open("/Usb0/fw/fw121.ue2", "C64 Ultimate 1.2.1", 0);
     hc_cfgov_pick(&pk);
-    CHECK(pk.n == 2 && !strcmp(pk.item[1].a, "prkl 1.2.1s2p12"));
+    CHECK(pk.n == 3 && !strcmp(pk.item[1].a, "prkl 1.2.1s2p12") && !strcmp(pk.item[2].a, "Start with default settings"));
     hc_cfgov_close();
     // a delete that bypassed the browser (FTP, a PC): the entry's default is stale; the start is plain all the same
     hc_entry_defcfg(0, "@good_p12.txp");

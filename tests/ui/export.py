@@ -6,7 +6,7 @@ menu TOML and the C++: tools/descrec.py checks every name and binding against th
   export.py --update     write cores/amiga1200/app/tests/golden/ops_amiga1200.txt
   export.py --core NAME [--update]    the same for another core of emu.CORES (the golden is written for the Amiga 1200 only)
 
-Line format (the same as tests/coreapp/ops_export.cc): `op<TAB>name<TAB>arg:type:lo:hi:maxlen:label|label ...` and `state<TAB>name`.
+Line format (the one tools/descrec.py load_ops reads): `op<TAB>name<TAB>arg:type:lo:hi:maxlen:label|label ...` and `state<TAB>name`.
 """
 import json
 import os

@@ -70,6 +70,7 @@ echo "ok   groups: a core's file moves that core's suite and cross; a shared sou
 
 # (2) markers, with stub suites
 export CI_APPTESTS_OK="$W/ok"
+export APPTESTS_NO_CCWRAP=1   # T300 D2: this tests ci/apptests.sh's flow; the compiler wrapper has its own check (tests/ccwrap_selftest.sh, run by apptests.sh)
 for s in hostapp coreapp loader; do printf '#!/bin/sh\necho stub %s ran\n' "$s" > "$R/tests/$s/run.sh"; chmod +x "$R/tests/$s/run.sh"; done
 G add -A; G commit -q -m stubs
 run() { ( cd "$R" && ci/apptests.sh --tier integration "$@" 2>&1 ); }   # the tier is explicit: the flow must not depend on the branch name of the checkout
@@ -94,6 +95,32 @@ o="$(runf coreapp)"; echo "$o" | grep -q "cached fast PASS" || fail "the second 
 echo "$o" | grep -q "stub coreapp ran" && fail "a suite with a fast marker ran again"
 o="$(run coreapp)"; echo "$o" | grep -q "stub coreapp ran" || fail "control: the integration tier took a fast marker for a PASS: $o"
 echo "ok   fast marker: served in the fast tier only (control: integration still runs)"
+
+# (2e) T300 D3, D4: the test suites run side by side (two 3 s suites take about 3 s, not 6), and the first red suite stops the others at once (a suite that
+# writes a heartbeat forever is stopped: its file grows no more) while its own output is printed
+printf '#!/bin/sh\nsleep 3; echo stub hostapp ran\n' > "$R/tests/hostapp/run.sh"; printf '#!/bin/sh\nsleep 3; echo stub coreapp ran\n' > "$R/tests/coreapp/run.sh"
+o="$(run -f hostapp coreapp)"; el="$(echo "$o" | sed -n 's/^=== apptests ok (tier [a-z]*) in \([0-9]*\)s$/\1/p')"
+echo "$o" | grep -q "stub hostapp ran" && echo "$o" | grep -q "stub coreapp ran" || fail "side by side: a suite's output is missing: $o"
+[ -n "$el" ] && [ "$el" -le 5 ] || fail "side by side: two 3 s suites took ${el:-?} s (one after the other: 6 s): $o"
+export HB="$W/heartbeat"; : > "$HB"
+printf '#!/bin/sh\nwhile :; do echo x >> "$HB"; sleep 0.2; done\n' > "$R/tests/hostapp/run.sh"; printf '#!/bin/sh\nsleep 1; echo stub loader red; exit 1\n' > "$R/tests/loader/run.sh"
+if o="$(run -f hostapp loader)"; then fail "first red: the run passed: $o"; fi
+er="$(echo "$o" | sed -n 's/^=== apptests: loader is red after \([0-9]*\)s; stopped: hostapp$/\1/p')"
+echo "$o" | grep -q "stub loader red" || fail "first red: the red suite's output is missing: $o"
+[ -n "$er" ] && [ "$er" -le 3 ] || fail "first red: no line says loader was red within 3 s and hostapp was stopped: $o"
+n1="$(wc -l < "$HB")"; sleep 1; [ "$(wc -l < "$HB")" = "$n1" ] || fail "first red: the stopped suite still runs (its heartbeat grows)"
+echo "ok   side by side: two 3 s suites in ${el} s; the red suite (1 s) ended the run after ${er} s and stopped the other"
+# a suite whose process dies without a verdict (killed from outside) is red at once, never a wait until the job's timeout; the guard ends a hang here
+to=(); if command -v timeout >/dev/null; then to=(timeout 30); fi
+export HB="$W/heartbeat2"; : > "$HB"
+printf '#!/bin/sh\nsleep 1; kill -9 $PPID\n' > "$R/tests/hostapp/run.sh"; printf '#!/bin/sh\nwhile :; do echo x >> "$HB"; sleep 0.2; done\n' > "$R/tests/coreapp/run.sh"
+if o="$( cd "$R" && ${to[@]+"${to[@]}"} ci/apptests.sh --tier integration -f hostapp coreapp 2>&1 )"; then fail "dead suite: the run passed: $o"; fi
+el="$(echo "$o" | sed -n 's/^=== apptests: hostapp is red after \([0-9]*\)s; stopped: coreapp$/\1/p')"
+echo "$o" | grep -q "hostapp: its process ended without a verdict" || fail "dead suite: no line says hostapp ended without a verdict: $o"
+[ -n "$el" ] && [ "$el" -le 3 ] || fail "dead suite: no line says hostapp was red within 3 s and coreapp was stopped: $o"
+n1="$(wc -l < "$HB")"; sleep 1; [ "$(wc -l < "$HB")" = "$n1" ] || fail "dead suite: the other suite still runs (its heartbeat grows)"
+echo "ok   dead suite: a suite killed without a verdict ended the run red after ${el} s and stopped the other"
+G checkout -q tests/hostapp/run.sh tests/coreapp/run.sh tests/loader/run.sh
 
 # (2b) the one fundamental list (T174 D2.6): ci/fundamental.txt escalates the tier of a feature branch; no second list in the script
 grep -qE '^fundamental=\([a-z]' "$SRC/ci/apptests.sh" && fail "ci/apptests.sh has its own fundamental list again"

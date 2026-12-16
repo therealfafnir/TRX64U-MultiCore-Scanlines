@@ -59,8 +59,18 @@ version = "4.0"
 released = true
 headers = "908e382622e163388b76e59e0b2ec821228618ba3c12675202a18d8da03d4e4a"
 #
-# 4.1 (T268 B8, SDK 0.6.1): SvcNet::token_ok (svctab.h), the UI service's token for a library's own socket (TRX64-Ultimate U24 T2).
+# 4.1 (T268 B8, SDK 0.6.1): SvcNet::token_ok (svctab.h), the UI service's token for a library's own socket (TRX64-Ultimate U24 T2); tour.h and coretour.h, the player of
+# a core's own tour (T299 P3). Released: SDK 0.6.1 to 0.6.3 carried it; the published sdk-0.6.3 (republished from v0.3.3, its VERSION: commit 4bcf94c0,
+# api_headers_sha256 aaaf2d64...) has tour.h and coretour.h in this state. The hash is the one of those headers (sdk_api.py update on them, T312); it is fixed.
 [[lock]]
 version = "4.1"
+released = true
+headers = "aaaf2d6430e3c68419def6854860fbb1ea435451680b51faa8f6d23173cae7a2"
+#
+# 4.2 (T312): SLOT_MORE and CoreHooks::slot_steps (core_hooks.h), a hooks library's slot_mount loaded in steps while ctx.job_step() is true (the restore at the start,
+# a config the menu loads), only for a table that sets slot_steps (a 4.1 table ends before it); U2A_BASE_MINOR 2 (libfmt.h); OpResult::queue_full (ops.h), the executor's full queue told from a handler's own OPE_BUSY, in the padding after msg (the struct keeps
+# the size and layout of 4.1). No other public header changes.
+[[lock]]
+version = "4.2"
 released = false
-headers = "953f2e3f05026e2a47771776cf44a99988251a5f76cd64118ba68f114f825c60"
+headers = "318e5523d99a992840638f23351bc923df0263b3b7bb81b2b9bf61bd25be3556"

@@ -29,7 +29,7 @@ struct HcWifiPick {                                                // the pick l
     char msg[96];
     uint8_t msgtone;
     const char *keys;
-    bool cfgov;                                                    // T198: the config overlay (two-line rows, dimmed page, keys in the screen's key bar)
+    bool cfgov;                                                    // T198: the config overlay (one-line rows, dimmed page, keys in the screen's key bar)
 };
 
 struct HcWifiEntry {                                               // the text-entry modal

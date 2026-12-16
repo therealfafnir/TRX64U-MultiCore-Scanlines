@@ -58,3 +58,4 @@ cores/c64scpu/sim/*.lock
 /analysis/
 # T257: the C128 machine benches build into build.<name>/ and write the real ROMs there (C128_ROMDIR): never tracked
 cores/c128/sim/build.*/
+/.sdk/

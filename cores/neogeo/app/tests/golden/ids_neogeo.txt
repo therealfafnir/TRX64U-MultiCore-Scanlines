@@ -16,14 +16,16 @@ SNK Neo Geo F5/input 3 task:Map buttons, pad 2
 SNK Neo Geo F8/expert 0 fixed:13:Actions
 SNK Neo Geo F8/expert 1 fixed:6:Restart core
 SNK Neo Geo F8/expert 2 fixed:7:Return to host menu
-SNK Neo Geo F8/expert 3 fixed:13:Network
-SNK Neo Geo F8/expert 4 fixed:9:WiFi
-SNK Neo Geo F8/expert 5 fixed:13:Support
-SNK Neo Geo F8/expert 6 fixed:8:Bug report
-SNK Neo Geo F8/expert 7 fixed:17:Keys and help
-SNK Neo Geo F8/expert 8 fixed:13:Reset
-SNK Neo Geo F8/expert 9 fixed:5:Reset to host defaults
-SNK Neo Geo F8/expert 10 fixed:13:Status
-SNK Neo Geo F8/expert 11 info:Build
-SNK Neo Geo F8/expert 12 info:ROMs
-SNK Neo Geo F8/expert 13 info:Libraries
+SNK Neo Geo F8/expert 3 fixed:18:Power cycle
+SNK Neo Geo F8/expert 4 fixed:19:Power off
+SNK Neo Geo F8/expert 5 fixed:13:Network
+SNK Neo Geo F8/expert 6 fixed:9:WiFi
+SNK Neo Geo F8/expert 7 fixed:13:Support
+SNK Neo Geo F8/expert 8 fixed:8:Bug report
+SNK Neo Geo F8/expert 9 fixed:17:Keys and help
+SNK Neo Geo F8/expert 10 fixed:13:Reset
+SNK Neo Geo F8/expert 11 fixed:5:Reset to host defaults
+SNK Neo Geo F8/expert 12 fixed:13:Status
+SNK Neo Geo F8/expert 13 info:Build
+SNK Neo Geo F8/expert 14 info:ROMs
+SNK Neo Geo F8/expert 15 info:Libraries

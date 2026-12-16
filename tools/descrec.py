@@ -156,6 +156,7 @@ Source (TOML; every key is checked, an unknown one is an error - a typo must not
       ask = "Start address"        # optional: the prompt; the typed address goes to the argument bound with `ask = true`, ask_off: where its default is read
       ask_off = 0
       size_in = [16384]            # optional
+      # job = true                 # optional (T312, flag bit 3): a stepped load the menu runs as its job ("Loading <file>", the percentage, <- cancels); not with ask, repeat_op or show, never in [[filetype.inner]]
       [[filetype.inner]]
       label = "Mount & Run"
       op = "drive.mount_run_file"
@@ -997,15 +998,20 @@ def compile_desc(doc, merged=(), app_base=False):
     seen_ft = set()
     sheet_keys = {}
     fact_labels = set()
-    def file_actions(lst, what):
+    def file_actions(lst, what, inner=False):
         first = len(t["fact"])
         for f in lst:
             fact_labels.add(f.get("label"))
-            _only(f, {"label", "op", "bind", "closes_menu", "ask", "ask_off", "size_in", "key", "show_state", "repeat_op", "show"}, what)
+            _only(f, {"label", "op", "bind", "closes_menu", "ask", "ask_off", "size_in", "key", "show_state", "repeat_op", "show", "job"}, what)
             label = _need(f, "label", str, what)
             w2 = "%s action %s" % (what, label)
             ask = text_key(f, "ask", w2)
             rep = text_key(f, "repeat_op", w2)                  # T228 R21: the action is offered once per N, N from this operation; the ask word holds its name
+            job = _opt(f, "job", bool, w2, False)               # T312: the menu runs the operation as its job (called again while it answers `more`, the progress row, <- cancels)
+            if job and inner:
+                raise DescError("%s: job is a key of [[filetype.action]] only (api.md 6.8.7): an action on a file inside an image is no job" % w2)
+            if job and (ask is not None or rep is not None or _opt(f, "show", bool, w2, False)):
+                raise DescError("%s: a job is a stepped load the menu runs with its progress row; it asks nothing (no ask), is offered once (no repeat_op) and shows no text (no show)" % w2)
             if rep is not None and (ask is not None or "ask_off" in f):
                 raise DescError("%s: repeat_op and ask do not go together" % w2)
             if rep is not None:
@@ -1035,7 +1041,7 @@ def compile_desc(doc, merged=(), app_base=False):
                 if so >= 0x10000:
                     raise DescError("%s: show_state lies beyond the first 64 KB of the strings" % w2)
                 fl |= so << 16
-            fl |= (2 if rep is not None else 0) | (4 if _opt(f, "show", bool, w2, False) else 0)       # bit 1 repeat (ask = the count's op), bit 2 shows the op's text
+            fl |= (2 if rep is not None else 0) | (4 if _opt(f, "show", bool, w2, False) else 0) | (8 if job else 0)       # bit 1 repeat (ask = the count's op), bit 2 shows the op's text, bit 3 a job (T312)
             t["fact"].append((st.add(label), st.add(_need(f, "op", str, w2)), fb, nb, fl, st.add(ask),
                               off & 0xFFFFFFFF, fz, len(sizes)))
         return first, len(lst)
@@ -1056,7 +1062,7 @@ def compile_desc(doc, merged=(), app_base=False):
         if bool(inner) != (inner_ext is not None) or (inner_ext is not None and not inner_ext.startswith(".")):
             raise DescError("filetype %s: inner_ext (with a dot) and [[filetype.inner]] go together" % ext)
         fa, na = file_actions(acts, "filetype " + ext)
-        fi, ni = file_actions(inner, "filetype " + ext + " inner")
+        fi, ni = file_actions(inner, "filetype " + ext + " inner", inner=True)
         t["ftype"].append((st.add(ext), st.add(inner_ext), fa, na, fi, ni))
 
     # a media slot's drive list names its entries by label: a typo would silently drop the row, so every name has to exist
@@ -3066,16 +3072,18 @@ def parse_desc(blob):
     out["fact"] = []
     for label, op, fb, nb, fl, ask, off, fz, nz in tabs["fact"]:
         off = off - 2 ** 32 if off >= 2 ** 31 else off
-        if not s(label) or not s(op) or fl & 0xFFFF & ~0xFF07 or fb + nb > len(out["bind"]) or fz + nz > len(out["size"]) or not -32768 <= off <= 32767 or (s(ask) is None and (off or fl & 2)) or (fl & 2 and off):
+        if not s(label) or not s(op) or fl & 0xFFFF & ~0xFF0F or fb + nb > len(out["bind"]) or fz + nz > len(out["size"]) or not -32768 <= off <= 32767 or (s(ask) is None and (off or fl & 2)) or (fl & 2 and off) or \
+                (fl & 8 and (fl & 6 or s(ask) is not None)):
             raise DescError("description record: a bad file type action")
         out["fact"].append({"label": s(label), "op": s(op), "bind": out["bind"][fb:fb + nb], "closes_menu": bool(fl & 1), "key": chr((fl >> 8) & 0xFF) if (fl >> 8) & 0xFF else "", "ask": None if fl & 2 else s(ask), "ask_off": off,
-                            "size_in": out["size"][fz:fz + nz], "show_state": s((fl >> 16) - 1) if fl >> 16 else None, "repeat_op": s(ask) if fl & 2 else None, "show": bool(fl & 4)})
+                            "size_in": out["size"][fz:fz + nz], "show_state": s((fl >> 16) - 1) if fl >> 16 else None, "repeat_op": s(ask) if fl & 2 else None, "show": bool(fl & 4), "job": bool(fl & 8)})
     out["ftype"] = []
     seen = set()
     for ext, inner_ext, fa, na, fi, ni in tabs["ftype"]:
         e = s(ext)
         if not e or not e.startswith(".") or e in seen or na == 0 or fa + na > len(out["fact"]) or fi + ni > len(out["fact"]) or \
-                (ni == 0) != (inner_ext == NONE) or (inner_ext != NONE and not (s(inner_ext) or "").startswith(".")):
+                (ni == 0) != (inner_ext == NONE) or (inner_ext != NONE and not (s(inner_ext) or "").startswith(".")) or \
+                any(a["job"] for a in out["fact"][fi:fi + ni]):          # T312 (review 7): no inner action is a job
             raise DescError("description record: a bad file type")
         seen.add(e)
         out["ftype"].append({"ext": e, "inner_ext": s(inner_ext), "actions": out["fact"][fa:fa + na], "inner": out["fact"][fi:fi + ni]})
@@ -3295,6 +3303,8 @@ def decoded_to_doc(rec):
                     d["repeat_op"] = a["repeat_op"]
                 if a.get("show"):
                     d["show"] = True
+                if a.get("job"):
+                    d["job"] = True                      # bit 3 of the flags (T312)
                 if a["size_in"]:
                     d["size_in"] = a["size_in"]
                 if a.get("key"):
@@ -3376,7 +3386,7 @@ def merge_lib_menus(desc_blob, libs):
 
 
 # ---- the check against what the application exports (T104.2 D10) -------------------------------------------------------------------
-# The application exports its registry: one line per operation, one per state value, tab separated (tests/coreapp/ops_export.cc writes it):
+# The application exports its registry: one line per operation, one per state value, tab separated (tests/ui/export.py writes it from a ue2emu run, GET /v1/ops and GET /v1/state):
 #   op <TAB> name <TAB> arg:type:lo:hi:maxlen:label|label ...        type: int bool enum string path slot blob
 #   state <TAB> name
 # The checks are those of desc_check.cc / bindcheck.cc on the merged descriptor, made on the record, so a menu that names an operation the application

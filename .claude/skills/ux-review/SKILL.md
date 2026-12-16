@@ -84,6 +84,13 @@ R11 **Taken from Anthropic's frontend-design skill (Alex 2026-11-12: "yes", the 
    - one action keeps one name from the row to its confirmation; errors say what happened and what to do; empty states invite the
      action ("Not set" on an empty drive should say how to fill it);
    - focus always visible, contrast readable on every row state (R1).
+R12 **One standard, stored once; a review checks the change against it (Alex 2026-12-16, translated: "there is 1 standard and it is stored
+   once"; "UI/UX are patterns, it only has to be checked whether a change/enhancement violates or deviates from an existing pattern or needs a
+   new one. For that you never have to check everything always!!!"; "The SDK is the pattern library").** The patterns (key names, foot, rows,
+   dialogs, states and their words) live in the SDK. A review reads what the change touches and answers: does it take the library's pattern,
+   deviate from one, or need a new one (a new pattern goes into the library, and its shape is Alex's question). A UI that writes a pattern by
+   hand instead of taking it from the library is a finding (#377: the host wrote "ESC" by hand about 50 times while the core app said "<-").
+   Code first, then pictures of the changed screens only.
 
 
 
@@ -134,3 +141,13 @@ A render test that asserts R1 and R2 (selection inside the view, no overlapping 
 - Review the pillarbox of 720p (canvas 1:1 centred in 1280x720) as the output frame mode, not as a host layout finding.
 - Only the editor (F5) and the browser (F3) rows are one line since T209; the boot menu (F1) keeps its logo rows (T209 D6) and the benches search the frame for the logo again.
 
+
+## 9. Learnings 2026-12-13 (T307, #307)
+
+- A list can scroll right and still not be drawn by its list code: a pick opened from Home was drawn by Home's panel (`ui_home`, every row, no window) because
+  `is_home()` read the tab's flag under the pick. For R1 ask which renderer draws the screen, not only which window function the list has.
+- The menu simulator has no core folder (`cfg_path` empty): "Load config..." answers "no folder". Review pictures of the configs pick come from ue2emu (the A1200
+  profile, configs in its core folder) after the coordinator's RISC-V build; the PNGs of the render case (`cores/amiga1200/app/tests/render.h` `t307_load_config`)
+  are regression output only, never review pictures.
+- Home's own rows are a list too (T307 D6): a core with more rows than Home's session panel holds gets a window and a position right of the title; the bare + and -
+  stay the volume on Home, so its foot names no paging.

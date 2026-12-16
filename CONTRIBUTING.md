@@ -24,7 +24,7 @@ For these, issues, enhancement requests and pull requests are welcome.
 The other cores are experimental: Amiga (OCS/ECS), Amiga 1200, Apple IIe, Atari 800 XL, C128, C16/Plus4,
 C64 with SuperCPU, ColecoVision, CPC, Neo Geo, NES, PET, SNES, VIC-20, ZX Spectrum and ZX Spectrum Next. They show how a core
 is built on the host and the generic core application. They are also an invitation to the community to make
-something of them.
+something of them, in a repository of their own (see [New cores](#new-cores)).
 
 **Experimental cores come without any guarantee.** No fix, no answer and no release date is promised.
 
@@ -40,6 +40,25 @@ these reports:
 The demos and the Port Diagnostics core have no issue form. Use
 [Discussions](https://github.com/Jondalar/TRX64U-MultiCore/discussions) for them. A pull request that fixes
 a fault is welcome for every core.
+
+## New cores
+
+This repository takes no new cores, and its pipeline builds none. A full build of MultiCore takes 4 to 8 hours
+already, and every core in the tree makes it longer. A new core lives in a repository of its own:
+
+1. Fork [trx64-mc/core-example](https://github.com/trx64-mc/core-example) and follow its guide
+   [Start a fork](https://github.com/trx64-mc/core-example/blob/main/docs/upstream/fork.md). The fork builds the core
+   in its own CI against the SDK and the host of a MultiCore release.
+2. Publish a release of the core there. Section 5 of that guide and
+   [registry.md](https://github.com/trx64-mc/core-example/blob/main/docs/upstream/registry.md) put it into the
+   [registry](https://github.com/trx64-mc/registry), the list of cores a board can install.
+3. Add the core to the wiki page [Cores](https://github.com/Jondalar/TRX64U-MultiCore/wiki/Cores) with a link to
+   that release.
+
+The host menu cannot install a core from the registry yet. Until it can, a person downloads the `.cor` from the
+core's release and copies it to `/SD/cores/`.
+
+The cores that are in this tree today stay here. Fixes to them are welcome as pull requests.
 
 ## Before you open an issue
 
@@ -90,7 +109,7 @@ work, coordinate with them on the issue.
 - **Taking part of an issue, or unable to self-assign?** A linked draft PR or a short comment is enough. For example,
   “Working on this” for the whole issue or “Working on the USB folder delay” for one part.
 
-Check the [core ownership list](https://github.com/Jondalar/TRX64U-MultiCore/wiki/Cores) first when working on a core. The [SDK guide](docs/dev/sdk-guide.md) is the starting point for a separately maintained community core. Check the [core guide](docs/dev/core-guide.md) for the target release line, including the [large-core requirement from 0.4.x](docs/adr/0065-large-cores-only-from-0-4.md).
+Check the [core ownership list](https://github.com/Jondalar/TRX64U-MultiCore/wiki/Cores) first when working on a core. A new core goes into a repository of its own ([New cores](#new-cores)); the [SDK guide](docs/dev/sdk-guide.md) describes the SDK it builds with. Check the [core guide](docs/dev/core-guide.md) for the target release line, including the [large-core requirement from 0.4.x](docs/adr/0065-large-cores-only-from-0-4.md).
 
 ## Work in parallel
 

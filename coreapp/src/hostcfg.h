@@ -33,7 +33,8 @@ bool hostcfg_save(ConfigStore *s);
 // T294 D6: false when host.cfg could not be read although it may exist (nothing is written then): a mark kept there cannot be trusted or written.
 bool hostcfg_available(void);
 // T294 D9: true when host.cfg did not exist when this boot read it (the io said "no file"): the first start of a host on this flash, a new installation. An
-// update of an installed host keeps the file (the installer writes /Flash/boot.cfg only, never /Flash/trx), so it is false then.
+// update of an installed host keeps the file (the updater only sets [Setup] Wizard=update in an existing host.cfg, T299 D15, and never makes one), so it is
+// false then.
 bool hostcfg_is_new(void);
 
 // The board's io (FileManager on /Flash); installs itself with hostcfg_install.

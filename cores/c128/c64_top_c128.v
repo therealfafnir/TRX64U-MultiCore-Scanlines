@@ -1636,6 +1636,7 @@ c64_bus_arbiter_c128 c64_bus_arbiter_0 (
   .cpu_pout  (pout_a),
   .cpu_pin   (cpu_pin),
   .cpu_we    (we_a),
+  .cpu_port_wr (we_a && addr_a[15:1] == 15'd0 && !ext_dma_cyc && !z80_act),   // T306: the Z80 has no port at $00/$01
   .cpu_pc    (cpu_pc),
   .cpu_irq   (cpu_irq),
   .cpu_nmi   (cpu_nmi),

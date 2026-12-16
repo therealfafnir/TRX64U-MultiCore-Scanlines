@@ -1,0 +1,49 @@
+# T239.6 D17, same_host.sh: F8, the settings, their value pages and questions, the picture, Cores and ROMs, the WiFi page.
+# F8 rows: 0 Boot behaviour, 1 Core program, 2 Picture, 3 Analogue out, 4 A/V colour, 5 Protect, 6 WiFi, 7 FTP, 8 Inspect, 9 Cores and ROMs, 10 Setup,
+# 11 Bug report, 12 Power cycle, 13 Power off.
+set_rows: F8,DOWN*13,UP*13
+set_boot: F8,RIGHT,RIGHT,RIGHT,RIGHT,LEFT,LEFT,RETURN,SPACE
+set_coreapp: F8,DOWN,RIGHT,RIGHT,LEFT,RETURN
+set_picture_keep: F8,DOWN*2,RIGHT,RETURN,DOWN
+set_picture_revert: F8,DOWN*2,RIGHT,LEFT,DOWN
+set_picture_esc: F8,DOWN*2,LEFT,ESC
+set_picture_countdown: F8,DOWN*2,RIGHT,WAIT:3000,WAIT:20000,DOWN
+set_picture_page: F8,DOWN*2,RETURN,DOWN,UP,DOWN*6,UP*2,RETURN,RETURN,ESC
+set_picture_page_revert: F8,DOWN*2,RETURN,DOWN,RETURN,LEFT,LEFT
+set_v_key: V,RETURN,F3,V,ESC,F8,V,V,x
+set_analogue: F8,DOWN*3,RIGHT,RIGHT,RIGHT,LEFT,RETURN
+set_avcol: F8,DOWN*4,RIGHT,RIGHT,RIGHT,RIGHT,LEFT
+set_protect: F8,DOWN*5,RIGHT,RETURN,SPACE,LEFT
+set_ftp: F8,DOWN*7,RIGHT,RETURN,SPACE,LEFT
+set_inspect: F8,DOWN*8,RETURN,DOWN,UP,ESC
+set_inspect_files: tree=txu :: F8,DOWN*8,RETURN,DOWN*2,RIGHT,DOWN,RIGHT,DOWN*5,LEFT,LEFT,ESC
+inspect_1: tree=txu :: F8,DOWN*8,RETURN,DOWN*2,RETURN,DOWN,RETURN,DOWN,RETURN,RETURN
+inspect_2: tree=txu :: F8,DOWN*8,RETURN,DOWN*2,RETURN,DOWN,RETURN,DOWN*2,RETURN,RETURN
+inspect_3: tree=txu :: F8,DOWN*8,RETURN,DOWN*2,RETURN,DOWN,RETURN,DOWN*3,RETURN,RETURN
+inspect_4: tree=txu :: F8,DOWN*8,RETURN,DOWN*2,RETURN,DOWN,RETURN,DOWN*4,RETURN,y,WAIT:1200,y,WAIT:2000,RETURN
+inspect_5: tree=txu :: F8,DOWN*8,RETURN,DOWN*2,RETURN,DOWN,RETURN,DOWN*5,RETURN,RETURN
+set_cores: F8,DOWN*9,RETURN,DOWN*5,UP,PGDN,PGUP,ESC,DOWN
+set_cores_left: F8,DOWN*9,RETURN,LEFT
+set_cores_30: tree=cm30 :: F8,DOWN*9,RETURN,DOWN*40,UP*3,+,-
+set_cores_big: tree=cmbig :: F8,DOWN*9,RETURN,DOWN*3,DEL
+cores_delete_yes: tree=cm30 :: F8,DOWN*9,RETURN,DOWN,DEL,y,y,DOWN
+cores_delete_no1: tree=cm30 :: F8,DOWN*9,RETURN,DOWN,DEL,RETURN,DEL,x
+cores_delete_no2: tree=cm30 :: F8,DOWN*9,RETURN,DOWN*2,DEL,Y,RETURN,DEL,Y,n,DOWN
+cores_delete_move: tree=cm30 :: F8,DOWN*9,RETURN,DOWN,DEL,DOWN,UP,y,DOWN,y
+cores_scan_stop: tree=cm30 :: F8,DOWN*9,RETURN|ESC
+set_setup: F8,DOWN*10,RETURN,RETURN,LEFT,ESC
+set_report: F8,DOWN*11,RETURN,DOWN,RETURN
+power_cycle_no: F8,DOWN*12,RETURN,ESC
+power_cycle_other: F8,DOWN*12,RETURN,x,DOWN
+power_cycle_yes: F8,DOWN*12,RETURN,RETURN,WAIT:6000
+power_off_no: F8,DOWN*13,RETURN,DOWN
+power_off_yes: F8,DOWN*13,RETURN,RETURN,WAIT:6000
+wifi_page: F8,DOWN*6,RETURN,DOWN*8,UP*8,ESC
+wifi_values: F8,DOWN*6,RETURN,DOWN*3,RIGHT,LEFT,DOWN,RIGHT,RETURN,SPACE,DOWN,RETURN,ESC
+wifi_static_ip: F8,DOWN*6,RETURN,DOWN*4,RETURN,DOWN,RETURN,BACK*4,'1.2.3.4',RETURN,DOWN,RETURN,ESC,ESC
+wifi_scan: F8,DOWN*6,RETURN,S,DOWN,UP,RETURN,ESC,ESC
+wifi_manual: F8,DOWN*6,RETURN,M,'MyNet',RETURN,DOWN,RETURN,'secret',RETURN,ESC,ESC
+wifi_manual_cancel: F8,DOWN*6,RETURN,M,'x',ESC,ESC
+wifi_last: F8,DOWN*6,RETURN,L,WAIT:2000,DOWN
+wifi_disconnect: F8,DOWN*6,RETURN,D,WAIT:2000,DOWN
+wifi_forget: F8,DOWN*6,RETURN,F,DOWN,F,F,WAIT:2000,ESC

@@ -18,7 +18,8 @@ nolink=""; [ "${4:-}" != "--no-link" ] || nolink=1
 tgz="$(cd "$(dirname "$tgz")" && pwd)/$(basename "$tgz")"
 RV="${RV_PREFIX:-riscv32-unknown-elf-}"
 app="$ROOT/cores/$core/app"
-# T239.6: the host is a core too (D1): its TOML B is host/app/sdk.toml (D4), it has no menu record (kind = "host"), its libraries are in host/app/lib; SDK_APP_SRC names more source directories (a blob such as the recovery slot image is built by the tree's own make)
+# T239.6: the host is a core too (D1): its TOML B is host/app/sdk.toml (D4), kind = "host": no desc.toml and no --record; its menu record is [app] record of the TOML B (S1), which the package's
+# app_build.py compiles into the app (rec/apprec.c); its libraries are in host/app/lib; SDK_APP_SRC names more source directories (a blob such as the recovery slot image is built by the tree's own make)
 host=""
 if [ "$core" = host ]; then host=1; app="$ROOT/host/app"; [ -f "$app/sdk.toml" ] || { echo "sdk_core_app: host/app has no sdk.toml" >&2; exit 1; }
 else [ -f "$app/sdk.toml" ] && [ -f "$app/desc.toml" ] || { echo "sdk_core_app: cores/$core/app has no sdk.toml and desc.toml" >&2; exit 1; }; fi
@@ -51,6 +52,14 @@ else
   for d in ${SDK_APP_SRC:-}; do args+=(--src "$d"); done
 fi
 python3 -I "$P/tools/app_build.py" build "${args[@]}" --dry-run || fail "app_build.py build --dry-run"
+# T239.6 S1: the host's record ([app] record of host/app/sdk.toml) compiled against its [sizes] by the package's app_build.py; a package whose app_build.py does not compile it
+# (older than T239.6 S1) would link the host without the record its TOML B names
+if [ -n "$host" ]; then
+  names="$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import descrec; print("1" if descrec.toml_loads(open(sys.argv[2]).read()).get("app", {}).get("record") else "")' "$P/tools" "$app/sdk.toml")" || fail "host/app/sdk.toml is not read by the package's descrec.py"
+  if [ -n "$names" ]; then
+    [ -s "$W/out/rec/apprec.c" ] && grep -q '^APP_RECORD := 1$' "$W/out/build.mk" || fail "the package trx64-sdk-$(sed -n 's/^sdk //p' "$P/VERSION") did not compile the host's record ([app] record of host/app/sdk.toml): its tools/app_build.py is older than T239.6 S1"
+  fi
+fi
 [ -s "$W/out/drv/drvtab.h" ] && [ -s "$W/out/lib/libtab_table.cc" ] && [ -s "$W/out/io.ld" ] || fail "the generated files of the app are missing"
 if [ -n "$nolink" ]; then echo "sdk_core_app: $core: generated, not linked (--no-link)"; exit 0; fi
 command -v "${RV}gcc" >/dev/null 2>&1 || fail "no ${RV}gcc: the app of $core is linked with the compiler of the build image"

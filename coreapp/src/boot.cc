@@ -265,6 +265,12 @@ bool boot_leave_key(int key)
     return key == KEY_BREAK || key == KEY_ESCAPE;
 }
 
+bool boot_cancel_key(int key)
+{
+    const int left_arrow = 0x60;                  // the C64 matrix's left arrow (the menu aliases it to ESC, its job's cancel)
+    return key == KEY_ESCAPE || key == left_arrow;
+}
+
 BootResult boot_start(CoreCtx *c, BootUi *ui)
 {
     const CoreDesc *d = c->desc;
@@ -326,6 +332,7 @@ BootResult boot_start(CoreCtx *c, BootUi *ui)
     boot_apply_settings(c, true);
     mounts_restore(c, ui);                        // T180 D2: with "Persist medium mounts" the media of the last run, so that the core sees them from its first cycle
     c->after_op = program_sync;                   // T298: from here a mount or an eject of a hooks core's program slot, by whatever operation, is seen
+    c->op_gate = mounts_op_gate;                  // T312 (final review A5): an operation that changes a slot is refused while the menu's config job waits
     program_sync_flag(c);                         // a hooks core's program is what its slot holds
     if (d->needs_program && !c->program_loaded) {
         return BOOT_WAITING_PROGRAM;

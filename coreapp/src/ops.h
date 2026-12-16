@@ -18,7 +18,7 @@ enum OpErr {
     OPE_NOT_FOUND = -2,      // no such operation, state or event
     OPE_IO = -3,
     OPE_FORMAT = -4,
-    OPE_BUSY = -5,           // the executor queue is full
+    OPE_BUSY = -5,           // the executor queue is full (OpResult::queue_full), or the base or the handler is busy with another request
     OPE_UNSUPPORTED = -6,
     OPE_FAILED = -7          // the handler ran and refused; the reason is in the message
 };
@@ -88,6 +88,10 @@ struct OpResult {
     int code;
     bool more;
     char msg[OP_MSG_MAX];
+    // Base 4.2 (T312): Executor::call did not queue the call because its queue was full: code OPE_BUSY, the handler did not run. Executor::call clears it on every
+    // call; a handler's own OPE_BUSY leaves it false. A call that does not go through the executor (api->ops->call) leaves it as the caller set it. It sits in the
+    // padding after msg: the size of OpResult and the places of the other members are those of base 4.1.
+    bool queue_full;
     int ndata;                            // bytes in data (a read), else 0
     uint8_t data[OP_DATA_MAX];
 };

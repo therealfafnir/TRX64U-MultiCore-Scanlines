@@ -106,6 +106,57 @@ class Record(unittest.TestCase):
         self.assertEqual(D.MAX_SIZE, 0x40000)
 
 
+class HostRecord(unittest.TestCase):
+    """T239.6 S1: [app] record of a host-kind TOML B, compiled against its [sizes] into apprec.c (app_record[], app_record_n)."""
+    setUp, tearDown = Record.setUp, Record.tearDown                    # the compiler's maxima are put back after each test
+    HOST = os.path.join(ROOT, "host", "app", "sdk.toml")
+    MAPS = [os.path.join(ROOT, "app", "sdkpkg", "maps")]
+
+    @staticmethod
+    def c_bytes(text):
+        body = text.split("app_record[] __attribute__((aligned(4))) = {", 1)[1].split("};", 1)[0]
+        return bytes(int(x, 16) for x in body.replace(",", " ").split())
+
+    def test_the_hosts_record_is_its_files_merged_and_compiled(self):
+        files = A.record_files(self.HOST)
+        self.assertEqual([os.path.relpath(p, os.path.dirname(self.HOST)) for p in files],
+                         ["menu/%s.toml" % n for n in ("frame", "route", "f1", "f3", "f5", "f7", "f8", "keys", "legends", "api")])
+        blob = A.app_record(self.HOST, INC, self.MAPS)
+        self.assertEqual(blob, D.compile_files([(os.path.basename(p), open(p).read()) for p in files], maps=D.load_maps(self.MAPS)))
+        self.assertEqual(D.KEYS_MAX, 256)                               # the host's [sizes] rec_keys
+        out = tempfile.mkdtemp()
+        self.assertEqual(A.cmd_apprec(self.HOST, out, INC, self.MAPS), len(blob))
+        text = open(os.path.join(out, "apprec.c")).read()
+        self.assertEqual(self.c_bytes(text), blob)
+        self.assertIn("const uint32_t app_record_n = %du;" % len(blob), text)
+        self.assertIn('extern "C" {', text)
+        stamp = os.stat(os.path.join(out, "apprec.c")).st_mtime_ns
+        os.utime(os.path.join(out, "apprec.c"), ns=(stamp - 10 ** 9, stamp - 10 ** 9))
+        A.cmd_apprec(self.HOST, out, INC, self.MAPS)                    # the same record: the file is not written again (make rebuilds nothing)
+        self.assertEqual(os.stat(os.path.join(out, "apprec.c")).st_mtime_ns, stamp - 10 ** 9)
+
+    def test_the_record_is_held_to_the_sizes_of_its_toml_b(self):
+        rows = "".join('[[key]]\nnode = "menu"\nkey = "f%d"\ndo = "swallow"\n' % (1 + i % 8) for i in range(65))
+        small = toml_b('record = "r.toml"\n')
+        write(os.path.join(os.path.dirname(small), "r.toml"), rows)
+        with self.assertRaises(A.BuildError):
+            A.app_record(small, INC)                                    # descrec.h's 64 rows
+        big = toml_b('record = ["r.toml"]\n[sizes]\nrec_keys = 256\n')
+        write(os.path.join(os.path.dirname(big), "r.toml"), rows)
+        self.assertTrue(A.app_record(big, INC))
+
+    def test_what_record_may_name(self):
+        self.assertEqual(A.record_files(toml_b("")), [])
+        self.assertIsNone(A.app_record(toml_b(""), INC))
+        for bad in ('record = "../x.toml"\n', 'record = []\n', 'record = 3\n', 'record = "x.txt"\n', 'record = "gone.toml"\n', 'record = ["a.toml", "a.toml"]\n'):
+            p = toml_b(bad)
+            write(os.path.join(os.path.dirname(p), "a.toml"), "")
+            with self.assertRaises(A.BuildError, msg=bad):
+                A.record_files(p)
+        with self.assertRaises(A.BuildError):
+            A.cmd_apprec(toml_b(""), tempfile.mkdtemp(), INC)          # nothing to link
+
+
 class Split(unittest.TestCase):
     def tree(self):
         d = tempfile.mkdtemp()

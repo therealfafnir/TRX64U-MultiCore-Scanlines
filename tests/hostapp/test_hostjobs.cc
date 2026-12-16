@@ -203,6 +203,8 @@ static bool r_power_cycle(void *, const char **why)
     *why = "no control module";
     return false;
 }
+static int g_updated;                                              // T299 D15: env.updated calls (not in the record: the golden file stays as it was captured)
+static bool r_updated(void *) { g_updated++; return true; }
 
 static HcFlowEnv make_env(Rig *r)
 {
@@ -226,6 +228,7 @@ static HcFlowEnv make_env(Rig *r)
     e.list = r_list;
     e.power_cycle = r_power_cycle;
     e.ctx = r;
+    e.updated = r_updated;
     return e;
 }
 
@@ -385,7 +388,11 @@ int main(int argc, char **argv)
     std::string golden_all;
     std::vector<Case> cs = cases();
     for (auto &c : cs) {
+        const int u0 = g_updated;
         std::string a = run_blocking(c);
+        const bool written_ok = a.find("\nresult|ok\n") != std::string::npos;
+        CHECK(g_updated - u0 == (written_ok ? 1 : 0));                // T299 D15: the update occasion is marked once after a verified write, never otherwise
+        if (written_ok) printf("T299 D15 .txu %s: written and verified, the update occasion marked once\n", c.name);
 #ifdef OLD_FLOW                                    // the capture of the flow before it was cut into steps (the golden file): it has no job to step
         std::string b = a;
 #else

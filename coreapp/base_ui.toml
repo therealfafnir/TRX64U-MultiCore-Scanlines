@@ -347,6 +347,23 @@ default = "Off"
 pick = "hotkeys.keys"
 apply = "hotkeys.apply"
 
+# T305 D3: the two system actions of the hotkey list, after the actions: no default key; a learned key raises the question of the F8 System row
+[[core_setting]]
+key = "Hotkey power cycle"
+label = "Power cycle"
+list = "hotkey_keys"
+default = "Off"
+pick = "hotkeys.keys"
+apply = "hotkeys.apply"
+
+[[core_setting]]
+key = "Hotkey power off"
+label = "Power off"
+list = "hotkey_keys"
+default = "Off"
+pick = "hotkeys.keys"
+apply = "hotkeys.apply"
+
 # the joystick and the mouse of the generic application (baseset.cc): a core gets the joystick and mouse rows when it names the capability, the two cursor rows only while Mouse Mode says cursor keys
 [[core_setting]]
 key = "Joystick Input"
