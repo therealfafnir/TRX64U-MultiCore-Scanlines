@@ -1,13 +1,13 @@
 # TRX64U MultiCore Scanlines (EXPERIMENTAL)
 
 > [!WARNING]
-> **Work in progress.** The scanlines now follow the lines of the machine at any scale (second version, 2026-12-15). Checked on a screen so far: C128 (80 columns), Atari 800 XL (Fit), C264 and Amiga (low resolution). The other cores and video modes have not been checked yet. If the effect looks wrong on your display, set **Scanlines** to **Off** and tell us.
+> **Work in progress.** The scanlines follow the lines of the machine at any scale, with soft edges since 2026-12-17. Checked on a screen so far: Atari 800 XL and C264 at Fit with the soft edges; C128 (80 columns) and Amiga (low resolution) with the version before. The other cores and video modes have not been checked yet. If the effect looks wrong on your display, set **Scanlines** to **Off** and tell us.
 
 This fork of [TRX64U MultiCore](https://github.com/Jondalar/TRX64U-MultiCore) adds a CRT-style scanline effect to the HDMI output of the C64 Ultimate. You can save a different intensity for each supported FPGA core.
 
 ## Try it on your display
 
-Open **F5 &rarr; Video &rarr; Scanlines** in a supported core. Start with **Off** to see the original picture, then switch to **Soft**, **Medium** or **Strong** to compare the effect on the same scene: the dark band of each line gets wider. **Soft dark**, **Medium dark** and **Strong dark** are the same widths with a deeper band. The bands have soft edges, so they look even when the picture is scaled by a fraction (Fit, Fill). While scanlines are on, smoothing between lines is off. The Apple IIe keeps its own **Off / On** control.
+Open **F5 &rarr; Video &rarr; Scanlines** in a supported core. Start with **Off** to see the original picture, then switch to **Soft**, **Medium** or **Strong** to compare the effect on the same scene: the dark band of each line gets wider. **Soft dark**, **Medium dark** and **Strong dark** are the same widths with a deeper band. The bands have soft edges, so they look even when the picture is scaled by a fraction (Fit, Fill). For the Atari 800 XL and the C264 at Fit, **Medium** looks best to us; for the other cores it is a matter of taste. While scanlines are on, smoothing between lines is off. The Apple IIe keeps its own **Off / On** control.
 
 The fork also includes a SuperCPU fix for switching between PAL and NTSC at 1080p. We verified the switch on hardware.
 

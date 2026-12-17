@@ -114,4 +114,4 @@ table is off the picture's rows there; 720p and 1080p agree. A menu note that sm
 - D1b (2026-12-17): the integer table against a floating point model in 108 cases: within 1. The gateware is unchanged.
   `tests/coreapp`, group shared: 74 test programs pass (test_picture 7563 checks); `tools/test_descrec.py` 131 tests; `tools/gen_base_ui.py --check`.
   Board (C64U, 2026-12-17): C264 and Atari 800 XL at Fit with the seven values, the user: accepted ("that comes really close", translated). Open: the
-  other 18 cores on a screen.
+  other 18 cores on a screen. The user's pick for the Atari 800 XL and the C264 at Fit: Medium; for the others a matter of taste (2026-12-17).
