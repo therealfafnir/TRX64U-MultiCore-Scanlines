@@ -7,7 +7,7 @@ This fork of [TRX64U MultiCore](https://github.com/Jondalar/TRX64U-MultiCore) ad
 
 ## Try it on your display
 
-Open **F5 &rarr; Video &rarr; Scanlines** in a supported core. Start with **Off** to see the original picture, then switch to **Soft**, **Medium** or **Strong** to compare the effect on the same scene: the dark part of each line gets wider, the brightness stays. While scanlines are on, smoothing between lines is off. The Apple IIe keeps its own **Off / On** control.
+Open **F5 &rarr; Video &rarr; Scanlines** in a supported core. Start with **Off** to see the original picture, then switch to **Soft**, **Medium** or **Strong** to compare the effect on the same scene: the dark band of each line gets wider. **Soft dark**, **Medium dark** and **Strong dark** are the same widths with a deeper band. The bands have soft edges, so they look even when the picture is scaled by a fraction (Fit, Fill). While scanlines are on, smoothing between lines is off. The Apple IIe keeps its own **Off / On** control.
 
 The fork also includes a SuperCPU fix for switching between PAL and NTSC at 1080p. We verified the switch on hardware.
 

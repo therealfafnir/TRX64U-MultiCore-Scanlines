@@ -192,7 +192,10 @@ bool video_set_scale_gateware(int scale);
 // row gets depth64 times the share of its footprint [y * h / oh, (y + 1) * h / oh) that lies in a dark part, rounded. Every machine line
 // gets the same sum, at a fractional scale too. Rows outside the picture are 0. table has vact entries (VID_SCAN_ROWS at most).
 #define VID_SCAN_ROWS 1088
-void video_scan_table(uint8_t *table, int vact, int y0, int oh, int h, int line_rows, int zone256, int depth64);
+// D1a (2026-12-17): a partly covered row is mixed in light (gamma 2.2), so every dark band takes the same light. soft: the dark part has no hard edges but the
+// shape of a raised cosine of the same area (its half width is the dark part's width, its middle the dark part's middle), so the bands of a fractional scale
+// look alike; the lines are softer at every scale.
+void video_scan_table(uint8_t *table, int vact, int y0, int oh, int h, int line_rows, int zone256, int depth64, bool soft);
 // T306: does the gateware have the scanline table (0x4F0E reads 0xB8 | on)? And write it: the first `rows` rows, then on; rows 0 or no table: off. Board side.
 bool video_gateware_scanlines(void);
 void video_set_scanlines_gateware(const uint8_t *table, int rows);

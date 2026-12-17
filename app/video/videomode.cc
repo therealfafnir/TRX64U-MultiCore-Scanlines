@@ -166,7 +166,52 @@ void video_layout_aspect(int w, int h, int ax, int ay, int hdmi, int sys, int sc
     if (y0) *y0 = py;
 }
 
-void video_scan_table(uint8_t *table, int vact, int y0, int oh, int h, int line_rows, int zone256, int depth64)
+// T306 D1 (2026-12-17): a display turns the signal into light by a power law (2.2 here, the user's choice from previews), so a row that is only partly in the dark part
+// is mixed in light, not in the signal: else a dark band spread over three rows takes more light than one on two, and at 3.75x every fourth band is the weakest.
+// k_scan_lin[i]: the light of the signal factor i / 64 (65536 = 1); k_scan_mid[i]: the light at the factor (i + 0.5) / 64, the border between the factors i and i + 1.
+static const uint32_t k_scan_lin[65] = {
+    0, 7, 32, 78, 147, 240, 359, 504, 676, 875, 1104, 1361, 1648,
+    1966, 2314, 2693, 3104, 3547, 4022, 4530, 5072, 5646, 6255, 6897, 7574, 8286,
+    9033, 9815, 10632, 11486, 12375, 13301, 14263, 15262, 16298, 17371, 18482, 19630, 20817,
+    22041, 23303, 24604, 25944, 27322, 28740, 30196, 31692, 33228, 34803, 36418, 38073, 39768,
+    41504, 43280, 45097, 46955, 48854, 50794, 52775, 54797, 56861, 58967, 61115, 63304, 65536
+};
+static const uint32_t k_scan_mid[64] = {
+    2, 17, 52, 110, 191, 296, 428, 586, 772, 986, 1229, 1501, 1803,
+    2136, 2500, 2895, 3322, 3781, 4272, 4797, 5355, 5946, 6572, 7232, 7926, 8655,
+    9419, 10219, 11055, 11926, 12833, 13777, 14758, 15775, 16830, 17922, 19051, 20219, 21424,
+    22667, 23949, 25269, 26628, 28026, 29463, 30939, 32455, 34010, 35605, 37240, 38916, 40631,
+    42387, 44184, 46021, 47899, 49818, 51779, 53781, 55824, 57909, 60036, 62204, 64415
+};
+
+// the soft dark part (D1a): 32768 (1 + cos(pi i / 256)), 65536 in the middle of the band, 0 at its edge; VID_SCAN_SUB sample points per output row
+static const uint32_t k_scan_cos[257] = {
+    65536, 65534, 65526, 65514, 65497, 65474, 65447, 65415, 65378, 65336, 65290, 65238,
+    65181, 65120, 65054, 64982, 64906, 64826, 64740, 64649, 64554, 64454, 64349, 64239,
+    64125, 64006, 63882, 63754, 63621, 63483, 63340, 63193, 63042, 62886, 62725, 62560,
+    62390, 62216, 62037, 61854, 61667, 61475, 61279, 61079, 60874, 60665, 60452, 60235,
+    60014, 59788, 59559, 59325, 59088, 58846, 58601, 58351, 58098, 57841, 57580, 57316,
+    57047, 56776, 56500, 56221, 55938, 55652, 55363, 55070, 54774, 54474, 54171, 53865,
+    53556, 53243, 52928, 52609, 52288, 51963, 51636, 51306, 50973, 50637, 50299, 49958,
+    49614, 49268, 48919, 48568, 48215, 47859, 47501, 47141, 46778, 46414, 46047, 45678,
+    45308, 44935, 44561, 44185, 43807, 43428, 43047, 42664, 42280, 41895, 41508, 41119,
+    40730, 40339, 39948, 39555, 39161, 38766, 38370, 37973, 37576, 37178, 36779, 36380,
+    35980, 35579, 35179, 34777, 34376, 33974, 33572, 33170, 32768, 32366, 31964, 31562,
+    31160, 30759, 30357, 29957, 29556, 29156, 28757, 28358, 27960, 27563, 27166, 26770,
+    26375, 25981, 25588, 25197, 24806, 24417, 24028, 23641, 23256, 22872, 22489, 22108,
+    21729, 21351, 20975, 20601, 20228, 19858, 19489, 19122, 18758, 18395, 18035, 17677,
+    17321, 16968, 16617, 16268, 15922, 15578, 15237, 14899, 14563, 14230, 13900, 13573,
+    13248, 12927, 12608, 12293, 11980, 11671, 11365, 11062, 10762, 10466, 10173, 9884,
+    9598, 9315, 9036, 8760, 8489, 8220, 7956, 7695, 7438, 7185, 6935, 6690,
+    6448, 6211, 5977, 5748, 5522, 5301, 5084, 4871, 4662, 4457, 4257, 4061,
+    3869, 3682, 3499, 3320, 3146, 2976, 2811, 2650, 2494, 2343, 2196, 2053,
+    1915, 1782, 1654, 1530, 1411, 1297, 1187, 1082, 982, 887, 796, 710,
+    630, 554, 482, 416, 355, 298, 246, 200, 158, 121, 89, 62,
+    39, 22, 10, 2, 0
+};
+#define VID_SCAN_SUB 32
+
+void video_scan_table(uint8_t *table, int vact, int y0, int oh, int h, int line_rows, int zone256, int depth64, bool soft)
 {
     if (vact > VID_SCAN_ROWS) {
         vact = VID_SCAN_ROWS;
@@ -180,9 +225,33 @@ void video_scan_table(uint8_t *table, int vact, int y0, int oh, int h, int line_
     // positions in units of 1 / oh source rows: output row y is [y h, (y + 1) h), a machine line is `line` long and its dark part the last `zone` of it
     const long line = (long)oh * line_rows;
     const long zone = line * (zone256 > 256 ? 256 : zone256) / 256;
+    const long long dark = k_scan_lin[64 - (depth64 > 64 ? 64 : depth64)];   // the light of a row that is all in the dark part
     for (int y = 0; y < oh; y++) {
         const int r = y0 + y;
         if (r < 0 || r >= vact) {
+            continue;
+        }
+        if (soft) {
+            // the mean light of VID_SCAN_SUB points of the row; positions in 1 / (2 oh VID_SCAN_SUB) source rows, so a point is the middle of its part of the row
+            const long long lu = 2LL * oh * VID_SCAN_SUB * line_rows;                 // a machine line
+            const long long zu = lu * (zone256 > 256 ? 256 : zone256) / 256;          // the half width of the band
+            const long long cu = lu - zu / 2;                                         // its middle
+            long long acc = 0;
+            for (int k = 0; k < VID_SCAN_SUB; k++) {
+                const long long ph = ((2LL * ((long long)y * VID_SCAN_SUB + k) + 1) * h) % lu;
+                long long d = ph > cu ? ph - cu : cu - ph;
+                if (d > lu - d) {
+                    d = lu - d;
+                }
+                const long long w = d < zu ? (long long)k_scan_cos[d * 256 / zu] : 0;
+                acc += 65536 - (((65536 - dark) * w + 32768) >> 16);
+            }
+            const long long lin = (acc + VID_SCAN_SUB / 2) / VID_SCAN_SUB;
+            int f = 0;
+            while (f < 64 && lin >= (long long)k_scan_mid[f]) {
+                f++;
+            }
+            table[r] = (uint8_t)(64 - f > 63 ? 63 : 64 - f);
             continue;
         }
         const long start = (long)y * h, end = start + h;
@@ -194,8 +263,13 @@ void video_scan_table(uint8_t *table, int vact, int y0, int oh, int h, int line_
                 overlap += hi - lo;
             }
         }
-        const long v = (2L * depth64 * overlap + h) / (2L * h);
-        table[r] = (uint8_t)(v > 63 ? 63 : v);
+        // the row's light: the uncovered share at 1, the covered share at `dark`; its signal factor is the nearest one of n / 64
+        const long long lin = ((long long)(h - overlap) * 65536 + (long long)overlap * dark + h / 2) / h;
+        int f = 0;
+        while (f < 64 && lin >= (long long)k_scan_mid[f]) {
+            f++;
+        }
+        table[r] = (uint8_t)(64 - f > 63 ? 63 : 64 - f);
     }
 }
 

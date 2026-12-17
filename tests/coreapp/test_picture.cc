@@ -1,6 +1,7 @@
 // T107: the application owns the picture and the person chooses it. The "Picture" setting every core gets without
 // declaring it, the layout that follows a mode (scale and position), and the start-up path that has to use the same
 // layout: a core that switches to 720p on its own must not keep a position computed for 1920 x 1080.
+#include <math.h>
 #include <string>
 #include <utility>
 #include "check.h"
@@ -738,47 +739,80 @@ void video_set_scanlines_gateware(const uint8_t *table, int rows)
     g_scan_writes++;
 }
 
-static int scan_line_sum(const uint8_t *t, int y0, int oh, int h, int lr, int line)
+// the light every dark band of the table takes (a band: consecutive rows with a value above 0), a full row's light = 65536, at gamma 2.2: each band within `tol` of `want`
+static void scan_band_light(const uint8_t *t, int rows, long want, long tol)
 {
-    int sum = 0;
-    for (int y = 0; y < oh; y++) {
-        if ((int)((long)y * h / oh) / lr == line) sum += t[y0 + y];
+    long band = 0;
+    int bands = 0;
+    for (int r = 0; r <= rows; r++) {
+        const int v = r < rows ? t[r] : 0;
+        if (v) {
+            band += 65536 - (long)(65536.0 * pow((64 - v) / 64.0, 2.2) + 0.5);
+        } else if (band) {
+            CHECK(band >= want - tol && band <= want + tol);
+            band = 0;
+            bands++;
+        }
     }
-    return sum;
+    CHECK(bands > 100);
 }
 
 static void scanline_table()
 {
     static uint8_t t[VID_SCAN_ROWS];
     // 4x (a C64 window of 270 rows in 1080): the dark part is the lower half, 37.5 % and 62.5 % of a machine line
-    video_scan_table(t, 1080, 0, 1080, 270, 1, 128, 32);
+    video_scan_table(t, 1080, 0, 1080, 270, 1, 128, 32, false);
     for (int r = 0; r < 1080; r++) CHECK_EQ(t[r], (r % 4) >= 2 ? 32 : 0);
-    video_scan_table(t, 1080, 0, 1080, 270, 1, 96, 32);
-    CHECK(t[0] == 0 && t[1] == 0 && t[2] == 16 && t[3] == 32 && t[4] == 0);
-    video_scan_table(t, 1080, 0, 1080, 270, 1, 160, 32);
-    CHECK(t[0] == 0 && t[1] == 16 && t[2] == 32 && t[3] == 32 && t[4] == 0);
-    // 3.75x (288 rows at Fit): the rows share the dark part by their footprint, every machine line gets the same sum
-    video_scan_table(t, 1080, 0, 1080, 288, 1, 128, 32);
-    static const uint8_t first[16] = { 0, 4, 32, 24, 0, 12, 32, 16, 0, 20, 32, 8, 0, 28, 32, 0 };
+    video_scan_table(t, 1080, 0, 1080, 270, 1, 96, 32, false);
+    CHECK(t[0] == 0 && t[1] == 0 && t[2] == 13 && t[3] == 32 && t[4] == 0);                 // half a row dark: 13, mixed in light (16 would be the signal's mean)
+    video_scan_table(t, 1080, 0, 1080, 270, 1, 160, 32, false);
+    CHECK(t[0] == 0 && t[1] == 13 && t[2] == 32 && t[3] == 32 && t[4] == 0);
+    // 3.75x (288 rows at Fit): the rows share the dark part by their footprint, mixed in light (gamma 2.2), so every dark band takes the same light (scan_band_light)
+    video_scan_table(t, 1080, 0, 1080, 288, 1, 128, 32, false);
+    static const uint8_t first[16] = { 0, 3, 32, 21, 0, 9, 32, 13, 0, 17, 32, 6, 0, 26, 32, 0 };
     for (int r = 0; r < 16; r++) CHECK_EQ(t[r], first[r]);
-    for (int n = 0; n < 288; n++) CHECK_EQ(scan_line_sum(t, 0, 1080, 288, 1, n), 60);
+    scan_band_light(t, 1080, 96000, 1000);                     // 1.459 to 1.470 of a row's light per band; the signal's mean gave 1.500 to 1.618
     // 4.5x (240 rows, the 60 Hz family at Fit)
-    video_scan_table(t, 1080, 0, 1080, 240, 1, 128, 32);
-    for (int n = 0; n < 240; n++) CHECK_EQ(scan_line_sum(t, 0, 1080, 240, 1, n), 72);
+    video_scan_table(t, 1080, 0, 1080, 240, 1, 128, 32, false);
+    static const uint8_t first45[9] = { 0, 0, 21, 32, 13, 0, 6, 32, 32 };
+    for (int r = 0; r < 9; r++) CHECK_EQ(t[r], first45[r]);
+    scan_band_light(t, 1080, 115300, 300);                     // 1.759 per band, both bands of the pattern
     // two buffer rows per machine line (the Amiga's 540 rows at 2x): four output rows a line, the lower two dark
-    video_scan_table(t, 1080, 0, 1080, 540, 2, 128, 32);
+    video_scan_table(t, 1080, 0, 1080, 540, 2, 128, 32, false);
     for (int r = 0; r < 1080; r++) CHECK_EQ(t[r], (r % 4) >= 2 ? 32 : 0);
     // a picture that starts below the top and ends above the bottom (288 rows at Integer 3x from row 108): nothing outside it
-    video_scan_table(t, 1080, 108, 864, 288, 1, 128, 32);
-    CHECK(t[0] == 0 && t[107] == 0 && t[108] == 0 && t[109] == 16 && t[110] == 32 && t[111] == 0);
-    CHECK(t[970] == 16 && t[971] == 32 && t[972] == 0 && t[1079] == 0);
+    video_scan_table(t, 1080, 108, 864, 288, 1, 128, 32, false);
+    CHECK(t[0] == 0 && t[107] == 0 && t[108] == 0 && t[109] == 13 && t[110] == 32 && t[111] == 0);
+    CHECK(t[970] == 13 && t[971] == 32 && t[972] == 0 && t[1079] == 0);
     // a picture taller than the frame and one shown smaller than its source: no row beyond the frame, no value above 63
     memset(t, 0xEE, sizeof(t));
-    video_scan_table(t, 576, -20, 700, 1080, 2, 256, 64);
+    video_scan_table(t, 576, -20, 700, 1080, 2, 256, 64, false);
     for (int r = 0; r < 576; r++) CHECK(t[r] <= 63);
     CHECK_EQ(t[576], 0xEE);
+    // soft edges (D1a): 4x and the Amiga's two buffer rows, 3.75x, 4.5x; nothing outside the picture, no value above 63
+    video_scan_table(t, 1080, 0, 1080, 270, 1, 128, 32, true);
+    for (int r = 0; r < 1080; r++) CHECK_EQ(t[r], (r % 4) >= 2 ? 24 : 4);
+    video_scan_table(t, 1080, 0, 1080, 540, 2, 128, 32, true);
+    for (int r = 0; r < 1080; r++) CHECK_EQ(t[r], (r % 4) >= 2 ? 24 : 4);
+    video_scan_table(t, 1080, 0, 1080, 288, 1, 128, 32, true);
+    static const uint8_t soft375[16] = { 4, 6, 27, 19, 2, 10, 29, 13, 1, 16, 28, 8, 3, 22, 24, 4 };
+    for (int r = 0; r < 16; r++) CHECK_EQ(t[r], soft375[r]);
+    video_scan_table(t, 1080, 0, 1080, 240, 1, 128, 32, true);
+    static const uint8_t soft45[9] = { 5, 2, 18, 30, 13, 1, 9, 27, 23 };
+    for (int r = 0; r < 9; r++) CHECK_EQ(t[r], soft45[r]);
+    video_scan_table(t, 1080, 0, 1080, 270, 1, 96, 32, true);
+    CHECK(t[0] == 3 && t[1] == 0 && t[2] == 13 && t[3] == 25);
+    video_scan_table(t, 1080, 0, 1080, 270, 1, 160, 32, true);
+    CHECK(t[0] == 6 && t[1] == 13 && t[2] == 29 && t[3] == 22);
+    video_scan_table(t, 1080, 108, 864, 288, 1, 128, 32, true);
+    CHECK(t[107] == 0 && t[108] == 3 && t[109] == 13 && t[110] == 25 && t[971] == 25 && t[972] == 0);
+    memset(t, 0xEE, sizeof(t));
+    video_scan_table(t, 576, -20, 700, 1080, 2, 256, 64, true);
+    for (int r = 0; r < 576; r++) CHECK(t[r] <= 63);
+    CHECK_EQ(t[576], 0xEE);
+
     // nothing to show: all 0
-    video_scan_table(t, 1080, 0, 0, 270, 1, 128, 32);
+    video_scan_table(t, 1080, 0, 0, 270, 1, 128, 32, false);
     for (int r = 0; r < 1080; r++) CHECK_EQ(t[r], 0);
 
     // the application: the table is made for the rows the picture takes and follows them
@@ -802,19 +836,23 @@ static void scanline_table()
     CHECK_EQ(g_scan_writes, w0 + 1);
     CHECK_EQ((int)g_scan_tab.size(), 1080);
     static uint8_t want[VID_SCAN_ROWS];
-    video_scan_table(want, vact, y0, oh, h, lr, 128, 32);
+    video_scan_table(want, vact, y0, oh, h, lr, 128, 32, true);
     CHECK(memcmp(want, g_scan_tab.data(), 1080) == 0);
-    CHECK(g_scan_tab[y0 + 2] == 16 && g_scan_tab[y0 + 3] == 32 && g_scan_tab[y0 + 4] == 32 && g_scan_tab[y0 + 5] == 0);   // 5 rows a line, the lower 2.5 dark
+    CHECK(g_scan_tab[y0 + 2] == 13 && g_scan_tab[y0 + 3] == 29 && g_scan_tab[y0 + 4] == 22 && g_scan_tab[y0 + 5] == 5);   // 5 rows a line, Medium: the soft band around the lower 2.5
     scanlines_apply(&r.c, -1, false);                          // nothing changed: not written again
     CHECK_EQ(g_scan_writes, w0 + 1);
     r.vid->set_scale_mode(VID_SCALE_FIT);                      // 5.4x: other rows, another table
     scanlines_apply(&r.c, -1, false);
     CHECK_EQ(g_scan_writes, w0 + 2);
     CHECK(r.vid->scan_rows(&vact, &y0, &oh, &h, &lr) && oh == 1080);
-    video_scan_table(want, vact, y0, oh, h, lr, 128, 32);
+    video_scan_table(want, vact, y0, oh, h, lr, 128, 32, true);
     CHECK(memcmp(want, g_scan_tab.data(), 1080) == 0);
     scanlines_apply(&r.c, 3, true);                            // Strong: the wider dark part
-    video_scan_table(want, vact, y0, oh, h, lr, 160, 32);
+    video_scan_table(want, vact, y0, oh, h, lr, 160, 32, true);
+    CHECK(memcmp(want, g_scan_tab.data(), 1080) == 0);
+    scanlines_apply(&r.c, 5, true);                            // Medium dark: the same width, deeper (40 / 64)
+    video_scan_table(want, vact, y0, oh, h, lr, 128, 40, true);
+    { int top = 0; for (int q = 0; q < 1080; q++) if (g_scan_tab[q] > top) top = g_scan_tab[q]; CHECK(top > 32 && top <= 40); }   // deeper than the 32 of Medium
     CHECK(memcmp(want, g_scan_tab.data(), 1080) == 0);
     r.vid->hide();                                             // the menu has the layer: its picture gets no scanlines
     scanlines_apply(&r.c, -1, false);
@@ -853,7 +891,8 @@ static void scanline_settings()
     int i = scanline_setting(supported.ext, SCANLINES_OP);
     CHECK(i >= 0);
     CHECK_EQ(supported.st->value(i), 0);
-    CHECK_EQ(supported.ext.settings[i].nvalues, 4);
+    CHECK_EQ(supported.ext.settings[i].nvalues, 7);
+    CHECK_STR(supported.ext.settings[i].values[6], "Strong dark");
     CHECK_STR(supported.ext.settings[i].values[3], "Strong");
     supported.st->set(i, 2);
     CHECK(supported.st->save());

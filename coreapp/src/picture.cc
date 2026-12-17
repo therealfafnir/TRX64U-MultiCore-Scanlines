@@ -31,10 +31,11 @@ static bool g_vic_scale = false;                     // T222: the core's picture
 static bool g_avcol = false;                         // T259 D32: the gateware has the A/V colour system: the A/V colour item exists
 static constexpr char SCANLINES_KEY[] = "Scanlines";
 // T306: the Scanlines values Off, Soft, Medium, Strong: the dark part of a machine line in 1/256 of its height (37.5 %, 50 %, 62.5 %), all at half
-// brightness (32 / 64). The three differ in width, not in depth (decided on previews, 2026-12-15).
-static constexpr int SCAN_VALUES = 4;
-static const uint8_t k_scan_zone[SCAN_VALUES] = { 0, 96, 128, 160 };
-static constexpr int SCAN_DEPTH = 32;
+// brightness (32 / 64). The three differ in width, not in depth (decided on previews, 2026-12-15). D1a (2026-12-17): these three have soft edges, which
+// look even at a fractional scale; Soft dark, Medium dark, Strong dark are the same widths at a depth of 40 / 64 (the user asked for both, from previews).
+static constexpr int SCAN_VALUES = 7;
+static const uint8_t k_scan_zone[SCAN_VALUES] = { 0, 96, 128, 160, 96, 128, 160 };
+static const uint8_t k_scan_depth[SCAN_VALUES] = { 0, 32, 32, 32, 40, 40, 40 };
 static bool g_scan = false;                          // the gateware has the scanline table
 static int g_scan_value = 0;                         // the Scanlines value in force
 static struct { bool on; int vact, y0, oh, h, lr, value; } g_scan_last = { false, 0, 0, 0, 0, 0, -1 };   // what the table was last written for
@@ -200,7 +201,7 @@ const char *picture_extend(const CoreDesc *d, CoreDesc *out, Setting *store, con
     if (g_gw && env && env->scanlines && !native_scanlines && d->nsettings + extra < SETTINGS_MAX) {
         const BaseRow *scanrow = menu_base_row(SCANLINES_OP, SCANLINES_KEY);
         if (!scanrow || scanrow->nvalues != SCAN_VALUES) {
-            return "settings: the base UI TOML has no Scanlines row with four values";
+            return "settings: the base UI TOML has no Scanlines row with seven values";
         }
         menu_base_setting(store[d->nsettings + extra++], *scanrow);
     }
@@ -772,7 +773,7 @@ void scanlines_apply(CoreCtx *c, int value, bool force)
         return;
     }
     static uint8_t table[VID_SCAN_ROWS];
-    video_scan_table(table, vact, y0, oh, h, lr, k_scan_zone[g_scan_value], SCAN_DEPTH);
+    video_scan_table(table, vact, y0, oh, h, lr, k_scan_zone[g_scan_value], k_scan_depth[g_scan_value], true);
     video_set_scanlines_gateware(table, vact);
 }
 

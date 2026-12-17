@@ -4,7 +4,7 @@ static const char *const g_base_values_1[] = { "from Host", "Off", "RGB", "S-Vid
 static const char *const g_base_values_2[] = { "Auto", "NTSC", "PAL" };
 static const char *const g_base_values_3[] = { "Integer", "Fit", "Fill" };
 static const char *const g_base_values_4[] = { "Off", "On" };
-static const char *const g_base_values_5[] = { "Off", "Soft", "Medium", "Strong" };
+static const char *const g_base_values_5[] = { "Off", "Soft", "Medium", "Strong", "Soft dark", "Medium dark", "Strong dark" };
 static const char *const g_base_values_6[] = { "0%", "5%", "10%", "15%", "20%", "25%", "30%", "35%", "40%", "45%", "50%", "55%", "60%", "65%", "70%", "75%", "80%", "85%", "90%", "95%", "100%", "105%", "110%", "115%", "120%", "125%", "130%", "135%", "140%", "145%", "150%", "155%", "160%", "165%", "170%", "175%", "180%", "185%", "190%", "195%", "200%" };
 static const char *const g_base_values_7[] = { "Flat", "Bass boost", "Treble boost" };
 static const char *const g_base_values_8[] = { "No", "Yes" };
@@ -23,7 +23,7 @@ static const BaseRow g_base_row[] = {
     { "A/V colour", 0, g_base_values_2, 3, 0, 0, 0, "avcolour.apply", 0, 0 },
     { "Scale", 0, g_base_values_3, 3, 0, 0, 0, "scale.apply", 0, 0 },
     { "Smoothing", 0, g_base_values_4, 2, 0, 0, 0, "smooth.apply", 0, 0 },
-    { "Scanlines", 0, g_base_values_5, 4, 0, 0, 0, "scanlines.apply", 0, 0 },
+    { "Scanlines", 0, g_base_values_5, 7, 0, 0, 0, "scanlines.apply", 0, 0 },
     { "Frame follow", 0, g_base_values_4, 2, 0, 0, 0, "follow.apply", 0, 0 },
     { "Volume", 0, g_base_values_6, 41, 20, 0, 0, "volume.apply", 0, 0 },
     { "Tone", 0, g_base_values_7, 3, 0, 0, 0, "tone.apply", 0, 0 },

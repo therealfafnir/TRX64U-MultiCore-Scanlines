@@ -16,6 +16,11 @@ output raster, not the machine's lines:
 - The dark part is always one output row: a quarter of the line at 4x, a third at 3x, half at 2x. At 4x it reads as too thin, and
   Soft and Medium differ on that one row only.
 
+P4 (board, 2026-12-17, the row table at Fit: C264 3.75x, Atari 800 XL). At regular distances one line looks brighter than its neighbours. The
+table mixed a partly covered row in the signal; a display turns the signal into light by a power law, so a dark band spread over three
+rows took more light than one on two (C264, Medium, light of one row = 1: 1.56, 1.62, 1.60, 1.50 per band: every fourth band is the
+weakest; 4.5x: 1.90, 1.82).
+
 ## §2 Scenarios
 
 - S1 (P1): On a compatible core, switch between Off and the strengths and restart. The core retains its setting. On old gateware and
@@ -24,7 +29,7 @@ output raster, not the machine's lines:
   (`host/sim/pixscale`, unchanged steps). Check 50 and 60 Hz on the board and compare implementation timing and area with the baseline.
 - S3 (P3): With the table on, every output row of the layer is its nearest (or horizontally smoothed) picture times (64 - g) / 64, g the
   table's value of that row; rows outside the layer and the picture below are untouched (`host/sim/pixscale`, steps `scan`).
-- S4 (P3): The application's table gives every machine line the same sum of darkening at 4x, 3.75x, 4.5x and with two buffer rows per
+- S4 (P3, P4): The application's table takes the same light with every dark band (gamma 2.2) at 4x, 3.75x, 4.5x and with two buffer rows per
   line (`tests/coreapp/test_picture.cc`). On the board: C264 Fit even, Amiga low resolution with lines in the Amiga's raster, C64 with
   SuperCPU and C128 with a wider dark part.
 
@@ -40,6 +45,22 @@ rows and 1 otherwise (`Video::scan_rows`): the Amiga stores every line twice (`a
 C128's 80 columns and the Amiga 1200 the 2 is derived from the buffer height, not seen on the board yet. The profile: the dark part is
 the lower 37.5 %, 50 % or 62.5 % of a line (Soft, Medium, Strong) at a depth of 50 % (the user chose width over depth from previews,
 2026-12-15).
+
+D1a (2026-12-17, P4). A row that is partly in the dark part is mixed in light, not in the signal: its light is the uncovered share at 1
+plus the covered share at the light of the depth, its value the nearest signal factor of n / 64 for that light (two tables of integers in
+`app/video/videomode.cc`, gamma 2.2: the user chose it from previews of 1.8, 2.2 and 2.6). A row all in or all out of the dark part keeps its
+value, so 4x is unchanged; half a row is 13 instead of 16. The place and the distance of the dark bands stay: two variants that put the
+bands on the rows where the picture's lines change (4, 4, 4, 3 output rows) looked worse in the previews, dark lines at a fixed distance
+(the user, 2026-12-17: the unchanged table was the best of the three).
+
+D1b (2026-12-17, P4, the board with D1a on the C264: the best so far, a rhythm of four lines stays). The bands of a fractional scale lie a
+part of a row further each time, so with hard edges their shapes differ (3.75x, Medium: 3 32 21, 9 32 13, 17 32 6, 26 32) although
+their light is the same. The dark part gets soft edges: a raised cosine of the same area, its half width the dark part's width, its
+middle the dark part's middle; a row's value is the mean light of 32 points of it (`video_scan_table`, soft). The bands look alike
+(4 6 27 19, 2 10 29 13, 1 16 28 8, 3 22 24); the lines are softer at every scale (4x, Medium: 4 4 24 24 instead of 0 0 32 32). The
+user chose it from previews and asked for two depths: `Scanlines` has seven values, Off, Soft, Medium, Strong (32 / 64 in the middle of
+the band) and Soft dark, Medium dark, Strong dark (40 / 64). The application writes no table with hard edges any more; the function
+keeps them for its tests.
 
 D2. Registers in the overlay window (0x4F0C is the Amiga's Frame follow): 0x4F0F rewinds the write pointer to row 0, 0x4F0D writes a value and steps on, 0x4F0E b0 turns
 the table on. 0x4F0E reads 0xB8 | on (the first version read 0xB0 | strength: the application offers the setting only for 0xB8).
@@ -88,3 +109,9 @@ table is off the picture's rows there; 720p and 1080p agree. A menu note that sm
   - Board (C64U, 2026-12-17): the host reports 0.3.3-dev+bc04b6f7, the 20 packages on the card read back identical, 25 menu entries startable.
     Seen by the user with scanlines: C128 in 80 columns, Atari 800 XL with Scale Fit, C264, Amiga in low resolution (Turrican II boot): all good
     (part of S4). Open: the other cores, the SuperCPU, S1's restart step, S2's 60 Hz step.
+- D1a (2026-12-17): `tests/coreapp` test_picture, the light per band: 3.75x 1.459 to 1.470, 4.5x 1.759 and 1.759. Board: C264 and Atari 800 XL at
+  Fit, the user: the best so far on the C264, not even yet (photo).
+- D1b (2026-12-17): the integer table against a floating point model in 108 cases: within 1. The gateware is unchanged.
+  `tests/coreapp`, group shared: 74 test programs pass (test_picture 7563 checks); `tools/test_descrec.py` 131 tests; `tools/gen_base_ui.py --check`.
+  Board (C64U, 2026-12-17): C264 and Atari 800 XL at Fit with the seven values, the user: accepted ("that comes really close", translated). Open: the
+  other 18 cores on a screen.

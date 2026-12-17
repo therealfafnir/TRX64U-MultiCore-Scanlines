@@ -236,7 +236,7 @@ apply = "smooth.apply"
 
 [[core_setting]]
 key = "Scanlines"
-values = ["Off", "Soft", "Medium", "Strong"]
+values = ["Off", "Soft", "Medium", "Strong", "Soft dark", "Medium dark", "Strong dark"]
 default = "Off"
 apply = "scanlines.apply"
 
