@@ -1,7 +1,7 @@
 # TRX64U MultiCore Scanlines (EXPERIMENTAL)
 
 > [!WARNING]
-> **Work in progress.** The scanlines now follow the lines of the machine at any scale (second version, 2026-12-15). Not every core and video mode has been checked on a screen yet. If the effect looks wrong on your display, set **Scanlines** to **Off** and tell us.
+> **Work in progress.** The scanlines now follow the lines of the machine at any scale (second version, 2026-12-15). Checked on a screen so far: C128 (80 columns), Atari 800 XL (Fit), C264 and Amiga (low resolution). The other cores and video modes have not been checked yet. If the effect looks wrong on your display, set **Scanlines** to **Off** and tell us.
 
 This fork of [TRX64U MultiCore](https://github.com/Jondalar/TRX64U-MultiCore) adds a CRT-style scanline effect to the HDMI output of the C64 Ultimate. You can save a different intensity for each supported FPGA core.
 
@@ -9,7 +9,9 @@ This fork of [TRX64U MultiCore](https://github.com/Jondalar/TRX64U-MultiCore) ad
 
 Open **F5 &rarr; Video &rarr; Scanlines** in a supported core. Start with **Off** to see the original picture, then switch to **Soft**, **Medium** or **Strong** to compare the effect on the same scene: the dark part of each line gets wider, the brightness stays. While scanlines are on, smoothing between lines is off. The Apple IIe keeps its own **Off / On** control.
 
-The fork also includes a SuperCPU fix for switching between PAL and NTSC at 1080p. We verified the switch on hardware. Visual checks of the scanline effect are still in progress.
+The fork also includes a SuperCPU fix for switching between PAL and NTSC at 1080p. We verified the switch on hardware.
+
+This branch follows upstream's `integration` branch (merged 2026-12-16, application 0.3.3, SDK 0.6.4). The checks above were made with builds of that state on a C64 Ultimate. The fork publishes no builds of its own.
 
 If you spot a problem, please note the core, PAL or NTSC, HDMI resolution, scaling mode and scanline setting. A photo of the same scene with scanlines on and off helps us compare the results.
 
